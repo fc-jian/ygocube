@@ -61,7 +61,7 @@ export function effectQuestion(
   );
 }
 export type DuelEffect = {
-  kind: "activate" | "formed" | "resolve" | "solved" | "negated" | "end";
+  kind: "activate" | "formed" | "resolve" | "solved" | "negated" | "disabled" | "end";
   index: number;
   code: number;
   ref?: Choice["ref"];
@@ -79,7 +79,7 @@ export function duelEffect(
     73: "solved",
     74: "end",
     75: "negated",
-    76: "negated",
+    76: "disabled",
   };
   if (!kinds[m]) return null;
   const index =

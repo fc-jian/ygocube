@@ -1,5 +1,6 @@
 "use client";
 import { RoomDeckPicker } from "./RoomDeckPicker";
+import { SideDeckPanel } from "./SideDeckPanel";
 import {
   BattleFeedback,
   LifePoints,
@@ -95,7 +96,7 @@ export function DuelClient({
   mode?: "player" | "watch" | "replay";
 }) {
   const responseGate = useRef(createResponseGate());
-  const snapshotPrompt = useRef<Prompt | null>(null);
+  const snapshotPrompt = useRef<Prompt | null>();
   const promptDetails = useRef(new WeakMap<Prompt, NativePromptDetails>());
   const [responsePending, setResponsePending] = useState(false);
   const selectedRef = useRef<number[]>([]);
@@ -122,7 +123,10 @@ export function DuelClient({
   });
   const [metadata, setMetadata] = useState<Record<number, Info>>({}),
     metadataRef = useRef(metadata),
-    fetching = useRef(new Set<number>());
+    fetching = useRef(new Set<number>()),
+    unavailableCards = useRef(new Set<number>());
+  const [cardRetry, setCardRetry] = useState(0);
+  const [retryCardsAt, setRetryCardsAt] = useState(0);
   const [descriptions, setDescriptions] = useState<Record<number, string>>({}),
     descriptionRequests = useRef(new Set<number>());
   const [materialRef, setMaterialRef] = useState<Choice["ref"] | null>(null);
@@ -148,7 +152,14 @@ export function DuelClient({
   const shellRef = useRef<HTMLElement | null>(null);
   const feedback = useBattleFeedback(shellRef);
   const clockAnchor = useRef(performance.now());
-  const [deckSubmitting, setDeckSubmitting] = useState(false);
+  const [pendingAction, setPendingAction] = useState<number | null>(null);
+  const pendingOpcode = useRef<number | null>(null);
+  const submittedSide = useRef<DuelState["deck"] | null>(null);
+  const clearAction = useCallback(() => {
+    pendingOpcode.current = null;
+    submittedSide.current = null;
+    setPendingAction(null);
+  }, []);
   const [showHistory, setShowHistory] = useState(false);
   const [showRevealed, setShowRevealed] = useState(false);
   useEffect(() => {
@@ -189,7 +200,12 @@ export function DuelClient({
     (DuelEffect & { id: number; duration: number; scale: number })[]
   >([]);
   useEffect(() => {
+    if (state.stage === "siding") setHoverCard(0);
     const over = (event: PointerEvent) => {
+      if (state.stage === "siding" && event.pointerType === "touch") {
+        setHoverCard(0);
+        return;
+      }
       const target = event.target as HTMLElement;
       const card =
         target.closest<HTMLElement>("[data-card-code]") ??
@@ -212,17 +228,18 @@ export function DuelClient({
   const effectSerial = useRef(0);
   const effect = effects[0];
   const animate = (frame: Uint8Array, previousLP: number[], scale = 1) => {
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     if (
-      !scale ||
+      (!scale && !reduced) ||
       document.hidden ||
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches ||
       (mode === "replay" && speed >= 4)
     ) {
       feedback.reset();
       setEffects([]);
       return;
     }
-    feedback.publish(model.current, frame, previousLP, scale);
+    if (reduced) feedback.reset();
+    else feedback.publish(model.current, frame, previousLP, scale);
     if (frame[2] === 1 && [4, 5, 162].includes(frame[3])) {
       setEffects([]);
       return;
@@ -232,7 +249,7 @@ export function DuelClient({
       const next = {
         ...event,
         id: ++effectSerial.current,
-        duration: framePause(frame) * scale,
+        duration: reduced ? 1200 : framePause(frame) * scale,
         scale,
       };
       setEffects([next]);
@@ -265,14 +282,12 @@ export function DuelClient({
     [preference, setPreference] = useState<ChainPreference>("available");
   const [search, setSearch] = useState(""),
     [results, setResults] = useState<Info[]>([]),
+    [searchStatus, setSearchStatus] = useState<"idle" | "loading" | "done" | "error">("idle"),
+    [searchRetry, setSearchRetry] = useState(0),
     [confirmQuit, setConfirmQuit] = useState(false),
     [collapsed, setCollapsed] = useState(false),
     [elapsed, setElapsed] = useState(0);
-  const [side, setSide] = useState<{
-      main: number[];
-      side: number[];
-    } | null>(null),
-    [recording, setRecording] = useState<Recording | null>(null),
+  const [recording, setRecording] = useState<Recording | null>(null),
     [playing, setPlaying] = useState(false),
     [speed, setSpeed] = useState(1),
     [cursor, setCursor] = useState(0);
@@ -298,7 +313,8 @@ export function DuelClient({
   );
   const action = useCallback(
     (opcode: number, data: Uint8Array = new Uint8Array()) => {
-      if (socket.current?.readyState !== WebSocket.OPEN) return;
+      if (socket.current?.readyState !== WebSocket.OPEN || pendingOpcode.current !== null)
+        return false;
       socket.current.send(
         JSON.stringify({
           type: "action",
@@ -307,6 +323,10 @@ export function DuelClient({
           data: Array.from(data),
         }),
       );
+      pendingOpcode.current = opcode;
+      setPendingAction(opcode);
+      setError("");
+      return true;
     },
     [],
   );
@@ -318,11 +338,12 @@ export function DuelClient({
         !responseGate.current.claim(revision, state.prompt)
       )
         return false;
-      snapshotPrompt.current = null;
-      action(1, data);
+      snapshotPrompt.current = undefined;
+      if (!action(1, data)) {
+        responseGate.current.reject(revision, state.prompt);
+        return false;
+      }
       setResponsePending(true);
-      setOperationChoices(null);
-      setPendingOperation(null);
       return true;
     },
     [action, mode, revision, state.prompt],
@@ -372,7 +393,6 @@ export function DuelClient({
       timer: ReturnType<typeof setTimeout> | undefined,
       retries = 0,
       ws: WebSocket | undefined;
-    let latestPromptRevision = -1;
     let retriedRevocation = false;
     const timeline = new DuelTimeline();
     const visibility = () => {
@@ -392,6 +412,9 @@ export function DuelClient({
     const connect = async () => {
       try {
         setStatus("connect");
+        clearAction();
+        unavailableCards.current.clear();
+        setChoiceSent(null);
         setLobbyJoined(false);
         let matchId = mid;
         if (mode === "player" && !credential) {
@@ -435,7 +458,7 @@ export function DuelClient({
         socket.current = ws;
         timeline.clear();
         model.current = initialState();
-        snapshotPrompt.current = null;
+        snapshotPrompt.current = undefined;
         responseGate.current.begin(-1);
         setResponsePending(false);
         repaint();
@@ -448,6 +471,7 @@ export function DuelClient({
               ticket: session.ticket,
             }),
           );
+        let awaitingPromptFrame = false;
         const receive = (e: MessageEvent, scale = 1) => {
           if (disposed) return;
           try {
@@ -455,8 +479,11 @@ export function DuelClient({
               const v = JSON.parse(e.data);
               if (v.type === "snapshot") {
                 model.current = v.state;
+                clearAction();
+                setResponsePending(false);
                 feedback.reset();
-                snapshotPrompt.current = model.current.prompt;
+                snapshotPrompt.current = awaitingPromptFrame ? undefined : model.current.prompt;
+                awaitingPromptFrame = false;
                 responseGate.current.bind(model.current.prompt);
                 clockAnchor.current = performance.now();
                 setElapsed(0);
@@ -469,11 +496,12 @@ export function DuelClient({
               }
               if (v.type === "prompt") {
                 responseGate.current.begin(v.id);
-                if (snapshotPrompt.current === model.current.prompt) {
-                  responseGate.current.bind(snapshotPrompt.current);
-                  snapshotPrompt.current = null;
+                awaitingPromptFrame = snapshotPrompt.current !== model.current.prompt;
+                if (!awaitingPromptFrame) {
+                  responseGate.current.bind(model.current.prompt);
                 }
-                setResponsePending(v.id !== latestPromptRevision);
+                snapshotPrompt.current = undefined;
+                setResponsePending(false);
                 selectedRef.current = [];
                 setSelected([]);
                 setOperationChoices(null);
@@ -487,29 +515,36 @@ export function DuelClient({
                 setRevision(v.id);
               }
               if (v.type === "accepted") {
+                awaitingPromptFrame = false;
                 setError("");
-                model.current.prompt = null;
-                responseGate.current.bind(null);
-                if (model.current.timePlayer < 2) {
+                if ([1, 2, 3, 4].includes(v.opcode)) {
+                  model.current.prompt = null;
+                  responseGate.current.bind(null);
+                }
+                if (v.opcode === 1 && model.current.timePlayer < 2) {
                   const player = model.current.timePlayer;
                   model.current.time[player] = Math.max(
                     0,
                     model.current.time[player] -
                       (performance.now() - clockAnchor.current) / 1000,
                   );
+                  model.current.timePlayer = 2;
                 }
-                model.current.timePlayer = 2;
                 if (v.opcode === 2) {
-                  setDeckSubmitting(false);
+                  if (v.stage !== "lobby" && submittedSide.current)
+                    model.current.deck = submittedSide.current;
                   model.current.stage =
                     v.stage === "lobby" ? "lobby" : "waitingSide";
                 }
+                // Ready/start are confirmed by the native seat or stage update.
+                if (v.opcode === pendingOpcode.current && ![0x22, 0x23, 0x25].includes(v.opcode))
+                  clearAction();
                 repaint();
               }
               if (v.type === "error") {
-                setDeckSubmitting(false);
+                clearAction();
                 // A stale-action error must not re-arm an already sent response.
-                if (v.code === "INVALID_ACTION") {
+                if (v.code === "INVALID_ACTION" || v.code === "RATE_LIMIT") {
                   responseGate.current.reject(
                     promptId.current,
                     model.current.prompt,
@@ -528,27 +563,45 @@ export function DuelClient({
               return;
             }
             const frame = new Uint8Array(e.data);
+            if (frame[2] === 0x18) {
+              applyFrame(model.current, frame);
+              clockAnchor.current = performance.now();
+              setElapsed(0);
+              repaint();
+              return;
+            }
             if (frame[2] === 3 || frame[2] === 4) setChoiceSent(null);
             const previousPrompt = model.current.prompt;
             const previousLP = [...model.current.lp];
             applyFrame(model.current, frame);
-            snapshotPrompt.current = null;
+            awaitingPromptFrame = false;
+            if (frame[2] === 2 ||
+                ((pendingOpcode.current === 0x22 || pendingOpcode.current === 0x23) &&
+                  frame[2] === 0x21 && frame[3] >>> 4 === model.current.seat &&
+                  [9, 10].includes(frame[3] & 15)) ||
+                (pendingOpcode.current === 0x25 && model.current.stage !== "lobby"))
+              clearAction();
             const nextPrompt = model.current.prompt;
-            if (nextPrompt && nextPrompt !== previousPrompt && frame[3] !== 1)
-              promptDetails.current.set(nextPrompt, nativePromptDetails(frame));
-            responseGate.current.bind(nextPrompt);
-            if (frame[2] === 0x18) {
-              clockAnchor.current = performance.now();
-              setElapsed(0);
+            const retry = frame[2] === 1 && frame[3] === 1;
+            if (nextPrompt !== previousPrompt || retry) {
+              snapshotPrompt.current = undefined;
+              responseGate.current.bind(nextPrompt);
+              if (nextPrompt && !retry)
+                promptDetails.current.set(nextPrompt, nativePromptDetails(frame));
+              if (nextPrompt && pendingOpcode.current === 1) {
+                clearAction();
+                setResponsePending(false);
+              }
             }
             if (frame[2] === 0x13) setLobbyJoined(true);
             animate(frame, previousLP, scale);
-            if (model.current.error === "RETRY") {
+            if (retry) {
               zoneSubmitted.current = false;
               zoneSelected.current = [];
               selectedRef.current = [];
               setSelected([]);
               setError(duelText[lang].retry);
+              model.current.error = undefined;
             } else if (model.current.error) {
               const code = Number(
                 model.current.error.replace("HOST_ERROR_", ""),
@@ -585,16 +638,20 @@ export function DuelClient({
             try {
               const message = JSON.parse(e.data);
               type = message.type;
-              if (type === "prompt") {
-                latestPromptRevision = message.id;
-                setResponsePending(true);
-              }
             } catch {
               receive(e);
               return;
             }
             if (type === "snapshot" || type === "session") {
               timeline.clear();
+              receive(e);
+              return;
+            }
+            if (type === "prompt" && mode === "player") {
+              // Finish preceding field changes before the player's clocked decision.
+              timeline.flush();
+              feedback.reset();
+              setEffects([]);
               receive(e);
               return;
             }
@@ -619,6 +676,10 @@ export function DuelClient({
         ws.onclose = (e) => {
           timeline.flush();
           if (disposed) return;
+          clearAction();
+          setChoiceSent(null);
+          responseGate.current.begin(-1);
+          setResponsePending(false);
           if (model.current.stage === "ended") {
             setStatus("ended");
             return;
@@ -630,11 +691,12 @@ export function DuelClient({
             void connect();
             return;
           }
-          setStatus(e.code === 4009 ? "takeover" : "connect");
           if ([4009, 4010, 4003].includes(e.code)) {
+            setStatus(e.code === 4009 ? "takeover" : "error");
             setError(e.reason);
             return;
           }
+          setStatus("connect");
           timer = setTimeout(connect, Math.min(15000, 1000 * 2 ** retries++));
         };
         ws.onerror = () => setError(duelText[lang].error);
@@ -655,7 +717,7 @@ export function DuelClient({
       ws?.close();
       socket.current = null;
     };
-  }, [mode, tid, pid, mid, identity, attempt, repaint, credential]);
+  }, [mode, tid, pid, mid, identity, attempt, repaint, credential, clearAction]);
   useEffect(() => {
     setFieldPicking(false);
     setCollapsed(false);
@@ -668,10 +730,12 @@ export function DuelClient({
     setResults([]);
   }, [state.prompt, revision]);
   useEffect(() => {
-    if (state.stage === "siding")
-      setSide({ main: [...state.deck.main], side: [...state.deck.side] });
-  }, [state.stage]);
+    if (!retryCardsAt) return;
+    const timer = setTimeout(() => setRetryCardsAt(0), Math.max(0, retryCardsAt - Date.now()));
+    return () => clearTimeout(timer);
+  }, [retryCardsAt]);
   useEffect(() => {
+    if (mode === "replay" || (retryCardsAt && state.stage !== "siding")) return;
     const codes = new Set<number>();
     for (const line of state.logs)
       for (const code of logCardCodes(line)) codes.add(code);
@@ -692,36 +756,46 @@ export function DuelClient({
     ])
       codes.add(c);
     const missing = [...codes]
-      .filter((c) => !metadataRef.current[c] && !fetching.current.has(c))
+      .filter((c) => !metadataRef.current[c] && !fetching.current.has(c) && !unavailableCards.current.has(c))
       .slice(0, 256);
     if (!missing.length) return;
     missing.forEach((c) => fetching.current.add(c));
-    let done = false;
     api<Info[]>("/public/duel/cards", {
       method: "POST",
       identity: null,
       body: { codes: missing },
     })
       .then((cs) => {
-        const next = {
+        const next: Record<number, Info> = {
           ...metadataRef.current,
           ...Object.fromEntries(cs.map((c) => [c.code, c])),
         };
         metadataRef.current = next;
+        missing.forEach((c) => {
+          if (!next[c]) unavailableCards.current.add(c);
+        });
         setMetadata(next);
       })
       .catch(() => {
+        if (model.current.stage === "siding") {
+          missing.forEach((c) => unavailableCards.current.add(c));
+          setCardRetry((n) => n + 1);
+        } else {
+          setRetryCardsAt(Date.now() + 3000);
+        }
+      })
+      .finally(() => {
         missing.forEach((c) => fetching.current.delete(c));
       });
-  }, [state]);
+  }, [mode, state, metadata, cardRetry, retryCardsAt]);
   useEffect(() => {
     if (mode === "replay") return;
-    const ids = [
+    const ids = [...new Set([
       state.prompt?.message === 12
         ? state.prompt.hint || 200
         : state.prompt?.hint,
       ...(state.prompt?.choices ?? []).map((c) => c.description),
-    ].filter(
+    ])].filter(
       (id): id is number => !!id && !descriptionRequests.current.has(id),
     );
     if (!ids.length) return;
@@ -732,7 +806,7 @@ export function DuelClient({
       body: { ids },
     })
       .then((v) => setDescriptions((d) => ({ ...d, ...v })))
-      .catch(() => {});
+      .catch(() => ids.forEach((id) => descriptionRequests.current.delete(id)));
   }, [state.prompt]);
   useEffect(() => {
     const p = state.prompt;
@@ -746,26 +820,35 @@ export function DuelClient({
       respond(integer(-1));
   }, [state.prompt, preference, respond]);
   useEffect(() => {
-    if (state.prompt?.kind !== "declare" || !search.trim()) return;
-    let cancelled = false;
+    setResults([]);
+    if (state.prompt?.kind !== "declare" || !search.trim()) {
+      setSearchStatus("idle");
+      return;
+    }
+    setSearchStatus("loading");
+    const controller = new AbortController();
     const timer = setTimeout(
       () =>
         api<Info[]>("/public/duel/declare", {
           method: "POST",
           identity: null,
+          signal: controller.signal,
           body: { q: search, opcodes: state.prompt?.opcodes },
         })
           .then((cs) => {
-            if (!cancelled) setResults(cs);
+            if (!controller.signal.aborted) {
+              setResults(cs);
+              setSearchStatus("done");
+            }
           })
-          .catch(() => {}),
+          .catch(() => { if (!controller.signal.aborted) setSearchStatus("error"); }),
       250,
     );
     return () => {
-      cancelled = true;
+      controller.abort();
       clearTimeout(timer);
     };
-  }, [search, state.prompt]);
+  }, [search, state.prompt, searchRetry]);
   const seek = useCallback(
     (index: number) => {
       if (!recording) return;
@@ -860,7 +943,8 @@ export function DuelClient({
       ? state.prompt
       : undefined;
   const decisionDisabled =
-    responsePending || !responseGate.current.canSend(revision, state.prompt);
+    status !== "connected" || pendingAction !== null || responsePending ||
+    !responseGate.current.canSend(revision, state.prompt);
   const selectZone = (choice: Choice) => {
     if (
       !placePrompt ||
@@ -1149,8 +1233,7 @@ export function DuelClient({
           }}
           onBlur={() => setHoverRef(null)}
           onClick={(event) => {
-            if (state.prompt && decisionDisabled) return;
-            if (chainConfirmation || inspectOnly) {
+            if ((state.prompt && decisionDisabled) || chainConfirmation || inspectOnly) {
               if (visible) {
                 if (inspectOnly) setZone(null);
                 openDetail(c.code, c);
@@ -1536,16 +1619,16 @@ export function DuelClient({
         </span>
       </header>
       <RoomDeletedDialog missing={error === "MATCH_NOT_FOUND"} />
-      {error && error !== "MATCH_NOT_FOUND" && (
+      {error && error !== "MATCH_NOT_FOUND" && !(state.stage === "siding" && status === "connected") && (
         <div className="duel-error" role="alert">
           {error}{" "}
           <button
             onClick={() => {
               setError("");
-              setAttempt((a) => a + 1);
+              if (status !== "connected") setAttempt((a) => a + 1);
             }}
           >
-            {text.reconnect}
+            {status === "connected" ? text.close : text.reconnect}
           </button>
         </div>
       )}
@@ -1595,7 +1678,9 @@ export function DuelClient({
               className={`duel-priority ${state.prompt ? "is-own" : ""} ${placePrompt ? "duel-zone-instruction" : ""}`}
               role="status"
             >
-              {placePrompt ? (
+              {status !== "connected" ? (text as any)[status] ?? text.connect : pendingAction === 1 ? (
+                text.submitting
+              ) : placePrompt ? (
                 <>
                   <strong>
                     {zoneSubmitted.current
@@ -1616,11 +1701,11 @@ export function DuelClient({
                   )}
                 </>
               ) : state.prompt?.kind === "chain" ? (
-                "轮到你响应：请选择卡片或效果"
+                text.yourChain
               ) : state.prompt ? (
-                "轮到你操作"
+                <strong key={revision} className="duel-turn-cue">{text.yourMove}</strong>
               ) : (
-                "等待对方操作"
+                text.waiting
               )}
               {state.prompt?.kind === "chain" &&
                 state.prompt.cancel &&
@@ -1660,7 +1745,7 @@ export function DuelClient({
                 return (
                   <button
                     key={phase.code}
-                    disabled={!choice}
+                    disabled={!choice || decisionDisabled}
                     className={current ? "current" : ""}
                     aria-current={current ? "step" : undefined}
                     aria-label={`${phase.name}阶段`}
@@ -1733,7 +1818,8 @@ export function DuelClient({
                         formed: "连锁形成",
                         resolve: "连锁处理中",
                         solved: "处理完成",
-                        negated: "效果无效",
+                        negated: text.activationNegated,
+                        disabled: text.effectDisabled,
                         end: "连锁结束",
                       }[effect.kind]
                     }
@@ -1804,7 +1890,11 @@ export function DuelClient({
                   <option value="always">{text.always}</option>
                   <option value="skip">{text.skip}</option>
                 </select>
-                <button onClick={() => setConfirmQuit(true)}>
+                <button
+                  disabled={status !== "connected" || pendingAction !== null ||
+                    !["dueling", "hand", "turn", "waitingTurn", "starting", "siding", "waitingSide"].includes(state.stage)}
+                  onClick={() => setConfirmQuit(true)}
+                >
                   {text.surrender}
                 </button>
               </div>
@@ -1813,21 +1903,19 @@ export function DuelClient({
                   {credential && (
                     <RoomDeckPicker
                       disabled={
-                        deckSubmitting ||
+                        pendingAction !== null || status !== "connected" ||
                         !lobbyJoined ||
                         !!state.ready[state.seat]
                       }
                       onError={setError}
                       onChoose={(d) => {
-                        setError("");
-                        setDeckSubmitting(true);
                         action(2, encodeDeck([...d.main, ...d.extra], d.side));
                       }}
                     />
                   )}
                   {credential && (
                     <p role="status">
-                      {deckSubmitting
+                      {pendingAction === 2
                         ? "正在检查卡组…"
                         : `当前卡组：主卡/额外共 ${state.deck.main.length} 张 · 副卡 ${state.deck.side.length} 张${state.ready[state.seat] ? "（取消准备后可更换）" : ""}`}
                     </p>
@@ -1835,21 +1923,22 @@ export function DuelClient({
                   <button
                     disabled={
                       !lobbyJoined ||
-                      deckSubmitting ||
+                      pendingAction !== null || status !== "connected" ||
                       (!!credential && !state.deck.main.length)
                     }
                     onClick={() =>
                       action(state.ready[state.seat] ? 0x23 : 0x22)
                     }
                   >
-                    {state.ready[state.seat] ? text.unready : text.ready}
+                    {pendingAction === 0x22 || pendingAction === 0x23 ? text.submitting :
+                      state.ready[state.seat] ? text.unready : text.ready}
                   </button>
                   {state.host && (
                     <button
-                      disabled={!state.ready.every(Boolean)}
+                      disabled={!state.ready.every(Boolean) || pendingAction !== null || status !== "connected"}
                       onClick={() => action(0x25)}
                     >
-                      {text.start}
+                      {pendingAction === 0x25 ? text.submitting : text.start}
                     </button>
                   )}
                 </div>
@@ -1880,11 +1969,10 @@ export function DuelClient({
                         key={v}
                         aria-label={(text as any)[`hand${v}`]}
                         aria-pressed={choiceSent === v}
-                        disabled={choiceSent !== null}
+                        disabled={choiceSent !== null || pendingAction !== null || status !== "connected"}
                         className={choiceSent === v ? "chosen" : ""}
                         onClick={() => {
-                          setChoiceSent(v);
-                          action(3, Uint8Array.of(v));
+                          if (action(3, Uint8Array.of(v))) setChoiceSent(v);
                         }}
                       >
                         <span aria-hidden="true">
@@ -1907,12 +1995,11 @@ export function DuelClient({
                     {[1, 0].map((v) => (
                       <button
                         key={v}
-                        disabled={choiceSent !== null}
+                        disabled={choiceSent !== null || pendingAction !== null || status !== "connected"}
                         aria-pressed={choiceSent === v}
                         aria-label={v ? text.first : text.second}
                         onClick={() => {
-                          setChoiceSent(v);
-                          action(4, Uint8Array.of(v));
+                          if (action(4, Uint8Array.of(v))) setChoiceSent(v);
                         }}
                       >
                         <svg viewBox="0 0 100 70" aria-hidden="true">
@@ -1946,7 +2033,9 @@ export function DuelClient({
                 >
                   {centralPrompt && (
                     <div className="duel-prompt-heading">
-                      <strong>轮到你选择</strong>
+                      <strong key={revision} className="duel-turn-cue" role="status">
+                        {pendingAction === 1 ? text.submitting : text.yourMove}
+                      </strong>
                       {canPickField && (
                         <button onClick={() => setFieldPicking((v) => !v)}>
                           {fieldPicking ? "打开选择窗口" : "在场上选择"}
@@ -2114,10 +2203,16 @@ export function DuelClient({
                   {state.prompt.kind === "declare" && (
                     <>
                       <input
+                        aria-label={text.search}
                         placeholder={text.search}
                         value={search}
                         onChange={(e) => setSearch(e.target.value)}
                       />
+                      <div role="status">
+                        {searchStatus === "loading" && text.searchPending}
+                        {searchStatus === "done" && !results.length && text.searchEmpty}
+                        {searchStatus === "error" && <>{text.searchFailed} <button onClick={() => setSearchRetry((n) => n + 1)}>{text.tryAgain}</button></>}
+                      </div>
                       {results.map((c) => (
                         <button
                           key={c.code}
@@ -2435,10 +2530,7 @@ export function DuelClient({
                   onFocus={() => setHoverCard(choiceCode(c))}
                   onClick={() => {
                     if (operationRegion) setPendingOperation(c);
-                    else {
-                      choose(state.prompt!, c);
-                      setOperationChoices(null);
-                    }
+                    else choose(state.prompt!, c);
                   }}
                 >
                   {operationRegion && c.ref && (
@@ -2474,97 +2566,41 @@ export function DuelClient({
                 <button
                   disabled={decisionDisabled || !pendingOperation}
                   onClick={() => {
-                    if (pendingOperation) {
-                      choose(state.prompt!, pendingOperation);
-                      setOperationChoices(null);
-                    }
+                    if (pendingOperation) choose(state.prompt!, pendingOperation);
                   }}
                 >
                   确定
                 </button>
               </div>
             )}
+            {pendingAction === 1 && <p role="status">{text.submitting}</p>}
           </section>
         </div>
       )}
-      {state.stage === "siding" && side && mode === "player" && (
-        <div className="duel-modal">
-          <section className="duel-dialog">
-            <h2>{text.siding}</h2>
-            {state.winner !== undefined && (
-              <p className="duel-side-result" role="status">
-                上一局：
-                {state.winner > 1
-                  ? "平局"
-                  : state.winner === own
-                    ? "胜利"
-                    : "落败"}{" "}
-                · {victoryReasons[state.winReason ?? -1] ?? "特殊胜利"}
-              </p>
-            )}
-            <p>点击卡片移入或移出备选卡组</p>
-            {(["main", "extra", "side"] as const).map((area) => {
-              const loc = area === "extra" ? "main" : area;
-              const cards = side[loc]
-                .map((code, i) => ({ code, i }))
-                .filter(
-                  ({ code }) =>
-                    area === "side" ||
-                    !!(
-                      (metadata[code]?.type ?? 0) &
-                      (0x40 | 0x2000 | 0x800000 | 0x4000000)
-                    ) ===
-                      (area === "extra"),
-                );
-              return (
-                <div
-                  key={area}
-                  className="duel-side-section"
-                  data-deck-area={area}
-                >
-                  <h3>
-                    {text[area]} ({cards.length})
-                  </h3>
-                  <div className="duel-side-grid">
-                    {cards.map(({ code, i }) => (
-                      <button
-                        key={i}
-                        data-card-code={code}
-                        aria-label={cardName(code)}
-                        onClick={() =>
-                          setSide((d) => {
-                            if (!d) return d;
-                            const next = {
-                              main: [...d.main],
-                              side: [...d.side],
-                            };
-                            next[loc].splice(i, 1);
-                            next[loc === "main" ? "side" : "main"].push(code);
-                            return next;
-                          })
-                        }
-                      >
-                        <CardImage
-                          code={code}
-                          name={cardName(code)}
-                          className="duel-image"
-                        />
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              );
-            })}
-            <button
-              disabled={[...side.main, ...side.side].some(
-                (code) => !metadata[code],
-              )}
-              onClick={() => action(2, encodeDeck(side.main, side.side))}
-            >
-              {text.submitSide}
-            </button>
-          </section>
-        </div>
+      {state.stage === "siding" && mode === "player" && (
+        <SideDeckPanel
+          key={JSON.stringify(state.deck)}
+          deck={state.deck}
+          metadata={metadata}
+          cardsFailed={[...state.deck.main, ...state.deck.side].some((code) => unavailableCards.current.has(code))}
+          lang={lang}
+          busy={pendingAction !== null}
+          connected={status === "connected"}
+          error={status === "connected" ? error : ""}
+          onRetryCards={() => {
+            for (const code of [...state.deck.main, ...state.deck.side]) unavailableCards.current.delete(code);
+            setCardRetry((n) => n + 1);
+          }}
+          onSubmit={(deck) => {
+            if (action(2, encodeDeck(deck.main, deck.side))) submittedSide.current = deck;
+          }}
+          result={state.winner !== undefined && (
+            <p className="duel-side-result" role="status">
+              上一局：{state.winner > 1 ? "平局" : state.winner === own ? "胜利" : "落败"}
+              {" · "}{victoryReasons[state.winReason ?? -1] ?? "特殊胜利"}
+            </p>
+          )}
+        />
       )}
       {materialRef &&
         (() => {

@@ -1358,7 +1358,8 @@
   border-color: #ffd67a;
   background: linear-gradient(110deg, #483517f2, #195947f2);
 }
-.duel-effect-animation.effect-negated {
+.duel-effect-animation.effect-negated,
+.duel-effect-animation.effect-disabled {
   border-color: #ff7070;
   background: #551f2bee;
 }
@@ -1772,6 +1773,10 @@ body:has(.duel-playing) {
 .duel-playing .duel-side-grid {
   grid-template-columns: repeat(auto-fill, var(--card-w));
   gap: 5px;
+}
+.duel-playing .duel-side-dialog {
+  --card-w: clamp(44px, 5vw, 64px);
+  --card-h: calc(var(--card-w) * 1.45);
 }
 .duel-playing .duel-card:hover {
   z-index: 12;
@@ -2280,6 +2285,46 @@ body:has(.duel-playing) {
 }
 .duel-priority button {
   padding: 2px 10px;
+}
+
+.duel-side-section h3 {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+.duel-side-count {
+  color: #b7d5dc;
+  font-size: .88em;
+  font-variant-numeric: tabular-nums;
+}
+.duel-side-count[data-mismatch="true"] {
+  color: #ffd481;
+}
+.duel-side-footer {
+  position: sticky;
+  bottom: 0;
+  background: #102921;
+  border-top: 1px solid #54786a;
+  padding: 8px 10px;
+}
+.duel-side-footer p {
+  margin: 0 0 6px;
+}
+.duel-side-error {
+  color: #ffb8a8;
+}
+.duel-side-footer .duel-actions {
+  justify-content: flex-end;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .duel-turn-cue,
+  .duel-side-count[data-mismatch="true"] {
+    animation: duel-decision-arrive 220ms ease-out;
+  }
+  @keyframes duel-decision-arrive {
+    from { opacity: .55; transform: translateY(3px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
 }
 
 .duel-playing .duel-priority.duel-zone-instruction {

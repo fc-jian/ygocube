@@ -15,7 +15,10 @@ const apiPrefix = process.env.DUEL_API_BASE || "/api";
   });
   try {
     for (const width of [1440, 390]) {
-      const page = await browser.newPage({ viewport: { width, height: 900 } }),
+      const page = await browser.newPage({
+          viewport: { width, height: 900 },
+          reducedMotion: width === 390 ? "reduce" : "no-preference",
+        }),
         actions = [],
         errors = [];
       page.on("pageerror", (e) => errors.push(e.message));
@@ -35,9 +38,25 @@ const apiPrefix = process.env.DUEL_API_BASE || "/api";
       await page.route("**" + apiPrefix + "/public/duel/session", (r) =>
         r.fulfill({ json: { ticket: "ui", wsPath: apiPrefix + "/duel-ui-test" } }),
       );
-      await page.route("**" + apiPrefix + "/public/duel/cards", (r) =>
-        r.fulfill({ json: infos }),
-      );
+      const largeDeck = Array.from({ length: 100 }, (_, i) => ({
+        code: 80000001 + i,
+        name: `换备测试卡 ${i + 1}`,
+        type: (i >= 40 && i < 70) || i >= 85 ? 0x41 : 0x11,
+      }));
+      let failDeckMetadata = true;
+      const cardRequests = [];
+      await page.route("**" + apiPrefix + "/public/duel/cards", (r) => {
+        const codes = r.request().postDataJSON().codes;
+        if (codes.includes(32807846)) {
+          cardRequests.push(Date.now());
+          if (cardRequests.length === 1) return r.fulfill({ status: 503, json: {} });
+        }
+        if (failDeckMetadata && codes.includes(largeDeck[0].code)) {
+          failDeckMetadata = false;
+          return r.fulfill({ status: 503, json: {} });
+        }
+        return r.fulfill({ json: [...infos, ...largeDeck].filter((c) => codes.includes(c.code)) });
+      });
       await page.route("**" + apiPrefix + "/public/duel/descriptions", (r) =>
         r.fulfill({ json: {} }),
       );
@@ -114,9 +133,14 @@ const apiPrefix = process.env.DUEL_API_BASE || "/api";
           } else if (m.type === "action") actions.push(m);
         });
       });
+      const cardInfoLoaded = page.waitForResponse((r) =>
+        r.url().endsWith("/public/duel/cards") && r.ok() && r.request().postDataJSON().codes.includes(32807846));
       await page.goto(base + "/duel/play");
 
       await page.getByText("已连接", { exact: true }).waitFor();
+      await cardInfoLoaded;
+      assert.equal(cardRequests.length, 2);
+      assert(cardRequests[1] - cardRequests[0] >= 2500, "transient card failures retry after a delay");
       let revision = 10;
       const snapshot = async () => {
         ws.send(JSON.stringify({ type: "snapshot", state }));
@@ -214,6 +238,10 @@ const apiPrefix = process.env.DUEL_API_BASE || "/api";
         .locator(".effect-activate")
         .filter({ hasText: "效果发动" })
         .waitFor();
+      if (width === 390) {
+        assert.equal(await page.locator(".effect-activate").evaluate(
+          (element) => getComputedStyle(element).animationName), "none");
+      }
       assert.equal(
         await page
           .locator('.opponent-hand .duel-card[data-card-code="32807846"]')
@@ -241,6 +269,26 @@ const apiPrefix = process.env.DUEL_API_BASE || "/api";
         await page.locator(".duel-side-result").innerText(),
         /时间|超时/,
       );
+      state.deck = {
+        main: largeDeck.slice(0, 70).map((c) => c.code),
+        side: largeDeck.slice(70).map((c) => c.code),
+      };
+      await snapshot();
+      const submitSide = page.getByRole("button", { name: "提交换备" });
+      await page.getByText("部分卡片类型未能加载，请重试后换备").waitFor();
+      assert(await submitSide.isDisabled());
+      await page.getByRole("button", { name: "重试", exact: true }).click();
+      const extra = page.locator('[data-deck-area="extra"]');
+      const side = page.locator('[data-deck-area="side"]');
+      await extra.locator(".duel-side-count").filter({ hasText: "30 / 30" }).waitFor();
+      const lastExtra = extra.locator("button").nth(29);
+      assert((await lastExtra.boundingBox()).width >= 44);
+      await lastExtra.click();
+      await side.locator(`button[data-card-code="${largeDeck[99].code}"]`).click();
+      await extra.locator(`button[data-card-code="${largeDeck[99].code}"]`).waitFor();
+      assert.equal(await side.locator("button").count(), 30);
+      const submitRect = await submitSide.boundingBox();
+      assert(submitRect.y >= 0 && submitRect.y + submitRect.height <= 901);
       state.stage = "dueling";
       state.winner = undefined;
       state.time = [10, 10];
@@ -260,6 +308,45 @@ const apiPrefix = process.env.DUEL_API_BASE || "/api";
         /9秒/,
         "same value TIME_LIMIT must re-anchor",
       );
+      state.prompt = protocol.decodePrompt(Uint8Array.of(13, 0, 0, 0, 0, 0));
+      await snapshot();
+      const yes = page.locator(".duel-central-prompt .duel-choice-main").first();
+      assert(await yes.isEnabled());
+      ws.send(JSON.stringify({ type: "prompt", id: revision++ }));
+      ws.send(Buffer.from(packet(0x18, Uint8Array.of(0, 0, 9, 0))));
+      await page.waitForFunction(() => document.querySelector(".duel-choice-main")?.disabled);
+      const before = actions.length;
+      await yes.evaluate((button) => button.click());
+      assert.equal(actions.length, before, "the clock cannot re-enable a superseded choice");
+      ws.send(Buffer.from(packet(1, Uint8Array.of(13, 0, 0, 0, 0, 0))));
+      await page.waitForFunction(() => !document.querySelector(".duel-choice-main:disabled"));
+      await yes.evaluate((button) => { button.click(); button.click(); });
+      await page.waitForFunction(() => document.querySelector(".duel-choice-main")?.disabled);
+      assert.equal(actions.length, before + 1);
+      assert.equal(actions.at(-1).id, revision - 1);
+      ws.send(JSON.stringify({ type: "error", code: "INVALID_ACTION" }));
+      await yes.click();
+      assert.equal(actions.length, before + 2, "a rejected choice can be retried once");
+      let declarationAttempts = 0;
+      await page.route("**" + apiPrefix + "/public/duel/declare", (route) => {
+        if (route.request().postDataJSON().q !== "青眼") return route.fulfill({ json: [] });
+        if (++declarationAttempts === 1) return route.fulfill({ status: 503, json: {} });
+        return route.fulfill({ json: [infos[3]] });
+      });
+      state.prompt = { kind: "declare", message: 142, player: 0, min: 1, max: 1, choices: [], opcodes: [] };
+      await snapshot();
+      const search = page.getByPlaceholder("输入卡名或编号");
+      await search.fill("青眼");
+      await page.getByText("正在检索卡名…").waitFor();
+      await page.getByText("卡名检索失败", { exact: false }).last().waitFor();
+      await page.getByRole("button", { name: "重试", exact: true }).click();
+      const result = page.locator(".duel-prompt").getByRole("button", { name: "青眼白龙" });
+      await result.waitFor();
+      await search.fill("没有这张卡");
+      await page.getByText("没有符合条件的卡片").waitFor();
+      assert.equal(await result.count(), 0);
+      state.prompt = null;
+      await snapshot();
       await page.evaluate(() => {
         const header = document.createElement("div");
         header.id = "height-test";
