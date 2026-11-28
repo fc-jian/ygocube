@@ -1,6 +1,8 @@
 // Shared contracts between cube api and web (see dev_docs/07-protocol-api-design.md).
 // Also the reference for the srvpro cube HTTP contract.
 
+import type { DraftCopyKeys } from './draft-copies';
+
 export * from './card-search';
 export * from './draw-and-guess';
 
@@ -46,6 +48,7 @@ export interface CardInfo {
   alias: number;
   aliasName?: string;
   aliasKind?: 'artwork' | 'rule';
+  deckCopyKeys?: DraftCopyKeys;
   releaseYear?: number;
   setCodes: number[];
   setNames: string[];
@@ -154,7 +157,8 @@ export interface DraftReview {
 export type DeckZoneName = 'main' | 'extra' | 'side';
 export type DeckIssue =
   | { reason: 'too-few' | 'too-many'; zone: DeckZoneName; actual: number; limit: number }
-  | { reason: 'wrong-zone' | 'name_limit' | 'quantity' | 'unpicked'; zone: DeckZoneName; code: number };
+  | { reason: 'name_limit'; zone: DeckZoneName; code: number; copyLimit?: number }
+  | { reason: 'wrong-zone' | 'quantity' | 'unpicked'; zone: DeckZoneName; code: number };
 
 export type GuessActionRequest =
   | { action: 'select' | 'guess'; version: number; code: number }
@@ -369,7 +373,7 @@ export interface PublicPoolPreview {
   codes: number[];
   cardRevision?: string;
 }
-export { DraftCopyAllowance } from './draft-copies';
+export { DraftCopyAllowance, type DraftCopyKeys } from './draft-copies';
 export const EDISON_E3_MAX_PLAYERS = 9;
 
 export const EDISON_E3_ROUNDS = [
@@ -396,7 +400,7 @@ export interface TournamentConfig {
   mainMax: number;
   extraMax: number;
   sideMax: number;
-  maxCopies?: number; // picked code may be used this many times across main/extra/side
+  maxCopies?: number; // ordinary Cube copies per card across main/extra/side, including its alternate artwork
   cardPool: string; // must be an existing card_pools name ('full' is rejected on write paths; legacy configs may still contain it)
   cardPoolId?: number; // immutable pool identity used by historical statistics
   draftFormat?: PoolDraftFormat; // assigned by the selected pool

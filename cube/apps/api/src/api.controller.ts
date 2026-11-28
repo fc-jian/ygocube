@@ -7,7 +7,7 @@ import { TournamentsService } from './tournaments/tournaments.service';
 import { DraftService, expectedPackFromBody } from './draft/draft.service';
 import { DecksService } from './decks/decks.service';
 import { MatchesService } from './matches/matches.service';
-import { CardsService } from './cards/cards.service';
+import { type CardInfo, CardsService } from './cards/cards.service';
 import { CardPickStatsService } from './cards/card-pick-stats.service';
 import { normalizePoolName, PoolsService } from './pools/pools.service';
 import { RealtimeService } from './realtime/realtime.service';
@@ -311,7 +311,9 @@ export class ApiController {
       ? this.pools.get(row.card_pool_id)
       : (typeof cfg.cardPool === 'string' ? this.pools.getByName(cfg.cardPool) : null);
     const stats = pool && this.cardStats ? this.cardStats.forPool(pool) : new Map();
-    const attach = (card: any) => ({ ...card, ...(stats.has(card.code) ? { pickStats: [stats.get(card.code)] } : { pickStats: [] }) });
+    const attach = (card: CardInfo) => ({
+      ...card, deckCopyKeys: this.cards.deckCopyKeys(card.code), pickStats: stats.has(card.code) ? [stats.get(card.code)] : [],
+    });
     const query = boundedQueryText(q);
     const codeList = parseCardCodes(codes);
     if (codeList.length) {

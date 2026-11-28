@@ -122,9 +122,9 @@ exact code，不做 alias 替换。
 
 1. main 在 `mainMin..mainMax`，extra≤`extraMax`，side≤`sideMax`；
 2. main 不能放额外卡，extra 只能放额外卡，side 可放两类；
-3. 卡片必须被本人选到过；三区中的 exact code 会按 `datas.alias` 解析出的 rules
-   identity 合并统计，不超过 `maxCopies`。因此 `maxCopies>1` 时可从“未使用”区
-   复制到许可数量，但不能凭空新增编号；alias 相关的 exact code 仍可同时存在于卡池。
+3. 卡片必须被本人按精确编号选到过。普通 Cube 三区合计每种卡可投入 `maxCopies`
+   张，同一卡的异画共用额度，规则同名的不同卡各自计算。每个规则卡名合计上限为
+   `max(3, maxCopies)`。Edison 每个精确编号最多投入实际抓到的份数，规则同名合计最多 3 张。
 
 选牌结束进入构筑时，所有尚未使用的已选卡会按 cards.cdb 类型自动放入 main
 或 extra；构筑阶段再移回 pool 的卡不会出现在服务器同步 deck 中，也不会写入

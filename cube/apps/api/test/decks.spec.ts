@@ -1,5 +1,5 @@
 import { useTestDb, freshTournament, makeTournaments } from './helpers';
-import { loadState } from '../src/events/events.service';
+import { loadState, pickedCards, resetStateCache } from '../src/events/events.service';
 import { DecksService, DeckInvalidError, compareCardsLikeYgopro } from '../src/decks/decks.service';
 import { CardsService } from '../src/cards/cards.service';
 import { cubeDeckFileBase } from '../src/decks/deck-filename';
@@ -79,7 +79,7 @@ describe('deck validation', () => {
       { reason: 'too-few', zone: 'main', actual: 1, limit: 3 },
       { reason: 'wrong-zone', zone: 'extra', code: b },
       { reason: 'too-many', zone: 'side', actual: 3, limit: 1 },
-      { reason: 'name_limit', zone: 'side', code: a },
+      { reason: 'name_limit', zone: 'side', code: a, copyLimit: 1 },
       { reason: 'unpicked', zone: 'side', code: unpicked },
     ]));
     expect(decks.validate(state, deck, 'p0')).toHaveLength(5);
@@ -122,20 +122,53 @@ describe('deck validation', () => {
     expect(main).toContain(codes[1]);
   });
 
-  it('counts alias-related codes toward the same rules copy limit', () => {
-    const { cards, decks, tid } = setupDeckbuilding(45, { maxCopies: 1 });
+  function seedAlbazCards() {
     const db = require('../src/db').getDb();
     const baseCode = 68468459;
     const aliasCode = 73819701;
+    const artworkCode = baseCode + 1;
     const insert = db.prepare(`INSERT OR REPLACE INTO cards
       (code, name, type, desc, level, race, attribute, atk, def, alias, search_text, metadata_version)
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`);
     insert.run(baseCode, '阿不思的落胤', 0x21, '', 4, 1, 0x10, 1800, 0, 0, '阿不思的落胤', 3);
     insert.run(aliasCode, '白龙之落胤', 0x21, '', 4, 1, 0x10, 1800, 0, baseCode, '白龙之落胤', 3);
+    insert.run(artworkCode, 'Alternate artwork fixture', 0x21, '', 4, 1, 0x10, 1800, 0, baseCode, '', 3);
+    return { baseCode, aliasCode, artworkCode };
+  }
+
+  it('lets two drafted cards with the same rules name leave and re-enter a singleton deck independently', () => {
+    const { decks, tid } = setupDeckbuilding(0, { mainMin: 1, maxCopies: 1 });
+    const { baseCode, aliasCode, artworkCode } = seedAlbazCards();
     logPick(tid, 'p0', aliasCode, 100);
     logPick(tid, 'p0', baseCode, 101);
+    decks.move(tid, 'p0', baseCode, 'pool', 'main');
     decks.move(tid, 'p0', aliasCode, 'pool', 'main');
-    expect(() => decks.move(tid, 'p0', baseCode, 'pool', 'side')).toThrow('CARD_NOT_IN_POOL');
+    expect(decks.issues(loadState(tid), 'p0')).toEqual([]);
+    expect(() => decks.move(tid, 'p0', aliasCode, 'pool', 'side')).toThrow('CARD_NOT_IN_POOL');
+    decks.move(tid, 'p0', aliasCode, 'main', 'pool');
+    resetStateCache();
+    const state = loadState(tid);
+    expect(state.decks.p0.main).toEqual([baseCode]);
+    expect(pickedCards(state, 'p0')).toEqual([aliasCode, baseCode]);
+    expect(() => decks.move(tid, 'p0', artworkCode, 'pool', 'side')).toThrow('CARD_NOT_IN_POOL');
+    decks.move(tid, 'p0', aliasCode, 'pool', 'side');
+    decks.lock(tid, 'p0');
+    expect(decks.ydk(tid, 'p0').split('\n')).toEqual(['#created by YGO Cube', '#main', String(baseCode), '!side', String(aliasCode), '']);
+    expect(decks.repairForMatches(tid, 'p0')).toEqual({ disqualified: false, movedToSide: 0, returnedToPool: 0 });
+  });
+
+  it('shares the configured limit across artworks and the three-copy limit across rules names', () => {
+    const { decks, tid } = setupDeckbuilding(0, { mainMin: 1, maxCopies: 2 });
+    const { baseCode, aliasCode, artworkCode } = seedAlbazCards();
+    [baseCode, artworkCode, aliasCode].forEach((code, index) => logPick(tid, 'p0', code, index));
+    decks.move(tid, 'p0', baseCode, 'pool', 'main');
+    decks.move(tid, 'p0', artworkCode, 'pool', 'main');
+    expect(() => decks.move(tid, 'p0', artworkCode, 'pool', 'side')).toThrow('CARD_NOT_IN_POOL');
+    decks.move(tid, 'p0', aliasCode, 'pool', 'side');
+    expect(() => decks.move(tid, 'p0', aliasCode, 'pool', 'side')).toThrow('CARD_NOT_IN_POOL');
+    const state = loadState(tid);
+    const fourth = { ...state.decks.p0, side: [aliasCode, aliasCode] };
+    expect(decks.validate(state, fourth, 'p0')).toEqual([`more than 3 copies of ${aliasCode}`]);
   });
 
   it('match preparation moves random zone overflow to side and DSQs an undersized main deck', () => {
