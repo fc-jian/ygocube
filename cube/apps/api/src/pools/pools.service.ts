@@ -425,6 +425,6 @@ export class PoolsService {
   }
 
   edisonDeckAllowance(picks: number[], used: number[]): DraftCopyAllowance {
-    return new DraftCopyAllowance(picks, 3, true, (code) => this.cards.canonicalCode(code), used);
+    return new DraftCopyAllowance(picks, 3, true, (code) => this.cards.deckCopyKeys(code), used);
   }
 }

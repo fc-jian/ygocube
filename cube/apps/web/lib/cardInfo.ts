@@ -123,17 +123,26 @@ export function aliasLine(c: CardInfo): string {
   return c.alias && c.alias !== c.code && c.aliasName ? `${c.aliasKind === 'artwork' ? '异画版本' : '规则同名'}：${c.aliasName}` : '';
 }
 
-/** Resolve a card's rules copy key without replacing the displayed code. */
-export function canonicalCardCode(code: number, cardMap: Record<number, CardInfo>): number {
+/** Resolve older tournament metadata that only includes the immediate alias. */
+function aliasRoot(code: number, cardMap: Record<number, CardInfo>, artworkOnly: boolean): number {
   let current = code;
   const visited = new Set<number>();
   while (!visited.has(current)) {
     visited.add(current);
-    const alias = cardMap[current]?.alias ?? 0;
+    const card = cardMap[current];
+    if (artworkOnly && card?.aliasKind !== 'artwork') return current;
+    const alias = card?.alias ?? 0;
     if (!alias || alias === current) return current;
     current = alias;
   }
   return Math.min(...visited);
+}
+
+export function deckCopyKeys(code: number, cardMap: Record<number, CardInfo>) {
+  return cardMap[code]?.deckCopyKeys ?? {
+    artwork: aliasRoot(code, cardMap, true),
+    rulesName: aliasRoot(code, cardMap, false),
+  };
 }
 
 /** Normalize card-code arrays received from the API before any spread/iteration. */

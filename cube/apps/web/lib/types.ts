@@ -1,3 +1,5 @@
+import type { DraftCopyKeys } from '@ygocube/shared';
+
 export interface CardInfo {
   code: number;
   name: string;
@@ -14,6 +16,7 @@ export interface CardInfo {
   alias?: number;
   aliasName?: string;
   aliasKind?: 'artwork' | 'rule';
+  deckCopyKeys?: DraftCopyKeys;
   releaseYear?: number;
   setCodes: number[];
   setNames: string[];

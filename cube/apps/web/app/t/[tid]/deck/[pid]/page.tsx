@@ -14,7 +14,7 @@ import { CardSearch } from '@/components/CardSearch';
 import { closeCardPreview, deckPreviewAction, setCardPreviewAction } from '@/components/CardPreview';
 import { TokenPrompt } from '@/components/TokenPrompt';
 import { CardInfo } from '@/lib/types';
-import { canonicalCardCode, safeCardCodes } from '@/lib/cardInfo';
+import { deckCopyKeys, safeCardCodes } from '@/lib/cardInfo';
 import { flipIds, useFlip } from '@/lib/useFlip';
 import { fetchCardMetadata } from '@/lib/cardCache';
 import { useTournamentFallbackPolling } from '@/lib/sse';
@@ -138,13 +138,15 @@ function DeckSession({ tid, pid }: { tid: string; pid: string }) {
     if (!state) return { discard: [], addable: [] };
     const picks = safeCardCodes(state.pickedCards);
     const allowance = new DraftCopyAllowance(picks, Number(cfg.maxCopies ?? 3), cfg.draftFormat === 'edison_e3',
-      (code) => canonicalCardCode(code, cardMap), [...safeCardCodes(deck.main), ...safeCardCodes(deck.extra), ...safeCardCodes(deck.side)]);
-    const available: number[] = [];
-    // Keep the exact selected code in the unused area. The rules copy key is
-    // only used to enforce the shared maxCopies limit across alias rows.
-    const addable = [...new Set(picks)].filter((code) => !allowance.rejection(code));
-    for (const code of addable) while (allowance.take(code)) available.push(code);
-    return { discard: available, addable };
+      (code) => deckCopyKeys(code, cardMap), [...safeCardCodes(deck.main), ...safeCardCodes(deck.extra), ...safeCardCodes(deck.side)]);
+    const discard: number[] = [];
+    const addable: number[] = [];
+    for (const code of new Set(picks)) {
+      const { count } = allowance.available(code);
+      if (count > 0) addable.push(code);
+      for (let i = 0; i < count; i++) discard.push(code);
+    }
+    return { discard, addable };
   }, [cardMap, cfg.maxCopies, cfg.draftFormat, deck.extra, deck.main, deck.side, state?.pickedCards]);
 
   const canEdit = !!state && !state.frozen && !deck.lockedAt && (state.status === 'drafting' || state.status === 'deckbuilding');

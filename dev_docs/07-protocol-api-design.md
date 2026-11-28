@@ -64,6 +64,11 @@ swissRoundCount, playoffSize
 
 默认 `packSize=24`、`pickSeconds=40`、`reserveSeconds=400`、`deckbuildingSeconds=null`、`extraRatioPercent=null`、`extraMax=30`、`sideMax=30`、
 `maxCopies=1`。`cardPool` 必须是已存在的卡池名；新写入接口拒绝缺省或 `full`。
+普通 Cube 按本人抓到的精确编号解锁构筑。主卡、额外、副卡合计，每种卡可投入
+`maxCopies` 张，同一卡的异画共用此额度。规则上同名的不同卡各自享有额度，同一
+规则卡名通常合计最多 3 张；自定义 `maxCopies` 大于 3 时沿用该值作为合计上限。
+未使用区逐个精确编号显示当前还能加入的份数。多个编号可竞争同一剩余名额，
+玩家实际加入一张后才消耗名额。
 创建时默认生成 `4×玩家数` 个牌堆（卡池不足时按完整堆数减少轮数），并按人数写入推荐赛制：
 3--8 人为瑞士 3 轮无淘汰（2 人因无法安排三轮不重复对手而推荐单循环），9--16 瑞士 4 轮 Top 4，17+ 瑞士
 `ceil(log2(n))+1` 轮 Top 8。首场对局生成后赛制锁定。
@@ -508,7 +513,9 @@ srvpro 发送精简的 `room_name/start/end/players/first/wins`；每个 player 
 
 `CardInfo` 字段：`code/name/type/desc/level/lscale/rscale/linkMarkers/race/`
 `attribute/atk/def/alias/aliasName/aliasKind/setCodes/setNames`，已收录首发年份时返回 `releaseYear`。name/code 是 exact 卡表行。
-卡组规则副本上限与合法性检查使用规则身份，猜卡高手模式按 §2.6 的异画关系合并。其他卡池、搜索、状态和详情按精确编号返回。
+比赛玩家的 `GET /t/:tid/cards` 还返回 `deckCopyKeys: { artwork, rulesName }`，分别对应
+全库异画组代表编号和规则同名编号，用于构筑份数校验。`deckIssues` 的 `name_limit`
+可携带本次触及的 `copyLimit`。猜卡高手模式按 §2.6 的异画关系合并。卡池、搜索、状态和详情保留精确编号。
 name 的显示值优先来自 `server.card_names_json` 中的 `sc_name` → `md_name` → `jp_name` → `cn_name` → `en_name`；
 若这些字段均为空或映射缺失，异画卡先尝试原版 alias 的名称映射，最后回退到 exact code 对应的 CDB `texts.name` 原名。
 `aliasKind` 为 `artwork`（异画）、`rule`（规则同名）或省略（无有效 alias）。按 YGOPro 原生约定：非零且非自身 alias、编号差绝对值小于 20 为异画，但编号 5405695 始终按规则同名处理。异画继承原版映射的搜索别名；规则同名卡不继承目标卡名。异画详情显示“异画版本”，规则同名显示“规则同名”；保留各自 exact code、卡图、效果和抓位统计。

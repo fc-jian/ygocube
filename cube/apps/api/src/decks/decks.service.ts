@@ -37,12 +37,10 @@ export function compareCardsLikeYgopro(a: CardInfo, b: CardInfo): number {
 export class DecksService {
   constructor(private cards: CardsService, private matches?: MatchesService) {}
 
-  // The pool/deck still stores the exact printed code, while YGOPro's rules
-  // identity (datas.alias) is used only for copy-limit accounting.
   private copyAllowance(state: ReturnType<typeof loadState>, playerId: string, used: number[] = []): DraftCopyAllowance {
     const cfg = getConfig(state);
     return new DraftCopyAllowance(pickedCards(state, playerId), cfg.maxCopies ?? 3, cfg.draftFormat === 'edison_e3',
-      (code) => this.cards.canonicalCode(code), used);
+      (code) => this.cards.deckCopyKeys(code), used);
   }
 
   private deckOf(state: ReturnType<typeof loadState>, playerId: string): DeckState {
@@ -68,7 +66,7 @@ export class DecksService {
     if (!ci && from !== 'pool') throw new Error('CARD_NOT_AVAILABLE');
     // 选牌池校验：from=pool 的卡必须属于该玩家已选卡（防绕过选牌直接塞卡，dev_docs/05 §4）
     if (from === 'pool') {
-      if (this.copyAllowance(state, playerId, [...deck.main, ...deck.extra, ...deck.side]).rejection(card)) throw new Error('CARD_NOT_IN_POOL');
+      if (!this.copyAllowance(state, playerId, [...deck.main, ...deck.extra, ...deck.side]).available(card).count) throw new Error('CARD_NOT_IN_POOL');
     }
     if (to === 'main' && ci && this.cards.isExtraDeck(card)) throw new Error('WRONG_ZONE');
     if (to === 'extra' && ci && !this.cards.isExtraDeck(card)) throw new Error('WRONG_ZONE');
@@ -169,8 +167,7 @@ export class DecksService {
           issues.push({ zone, reason: 'wrong-zone', code });
         }
         if (!allowance.take(code)) {
-          const reason = allowance.rejection(code)!;
-          issues.push({ zone, reason, code });
+          issues.push({ zone, code, ...allowance.available(code).issue! });
         }
       }
     }
@@ -187,7 +184,7 @@ export class DecksService {
         case 'too-few': return `${issue.zone} below minimum (${issue.actual} < ${issue.limit})`;
         case 'too-many': return `${issue.zone} above maximum (${issue.actual} > ${issue.limit})`;
         case 'wrong-zone': return issue.zone === 'main' ? `extra-deck card ${issue.code} in main` : `main-deck card ${issue.code} in extra`;
-        case 'name_limit': return `more than ${maxCopies} copies of ${issue.code}`;
+        case 'name_limit': return `more than ${issue.copyLimit ?? maxCopies} copies of ${issue.code}`;
         case 'quantity': return `more copies of ${issue.code} than drafted`;
         case 'unpicked': return `card ${issue.code} not in picked pool`;
       }

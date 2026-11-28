@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import {
   CARD_ATTRIBUTES, CARD_LINK_DIRECTIONS, CARD_RACES, CARD_SUBTYPES, cardQueryTokens, parseCardSubtypeExpression,
-  type CardSearchFilters, type CardSearchPage, type CardSearchParams, type CardSearchRange, type CardSearchSort, type CardSubtypeExpression,
+  type CardSearchFilters, type CardSearchPage, type CardSearchParams, type CardSearchRange, type CardSearchSort, type CardSubtypeExpression, type DraftCopyKeys,
 } from '@ygocube/shared';
 import fs from 'fs';
 import path from 'path';
@@ -650,6 +650,10 @@ export class CardsService {
       this.artworkCodes = artworkRepresentatives(rows);
     }
     return this.artworkCodes.get(code) ?? code;
+  }
+
+  deckCopyKeys(code: number): DraftCopyKeys {
+    return { artwork: this.artworkCode(code), rulesName: this.canonicalCode(code) };
   }
 
   /** Base-field membership across eligible card identities in the complete catalog. */
