@@ -27,6 +27,8 @@ test('visual events preserve host chain order and card identity',()=>{
  const events=[70,71,72,73,72,73,74].map((m,i)=>exports.duelEffect(state,new Uint8Array([0,0,1,m,i<4?2:1])));
  assert.deepEqual(events.map(e=>e.kind),['activate','formed','resolve','solved','resolve','solved','end']);
  assert.equal(events[2].code,222);assert.equal(events[4].code,111);
+ assert.equal(exports.duelEffect(state,new Uint8Array([0,0,1,75,2])).kind,'negated');
+ assert.equal(exports.duelEffect(state,new Uint8Array([0,0,1,76,2])).kind,'disabled');
  assert.equal(exports.duelEffect(state,new Uint8Array([0,0,1,90])),null);
 });
 
