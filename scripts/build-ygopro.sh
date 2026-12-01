@@ -35,7 +35,7 @@ if [ "$SKIP_COPY" != 1 ]; then
 fi
 
 PREMAKE_ARGS=(
-  gmake2
+  gmake
   --sqlite-include-dir="$CONDA_PREFIX/include" --sqlite-lib-dir="$CONDA_PREFIX/lib" --sqlite-lib-name=sqlite3
   --event-include-dir="$CONDA_PREFIX/include" --event-lib-dir="$CONDA_PREFIX/lib" --event-lib-name=event
   --lzma-include-dir="$CONDA_PREFIX/include" --lzma-lib-dir="$CONDA_PREFIX/lib" --lzma-lib-name=lzma

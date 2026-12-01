@@ -21,7 +21,7 @@ function Fetch($Name, $Url, $Hash, $Folder, $Destination) {
     New-Item -ItemType Directory -Force $Destination | Out-Null
     Copy-Item -Path "$from/*" -Destination $Destination -Recurse -Force
 }
-Fetch 'premake.zip' 'https://github.com/premake/premake-core/releases/download/v5.0.0-beta8/premake-5.0.0-beta8-windows.zip' 'e64ce2ed8778e0098f63674cca61fe33941b5f0c8d9a4afd651152bdea3758ab' '' "$root/envs/windows/premake"
+Fetch 'premake-5.0.0.zip' 'https://github.com/premake/premake-core/releases/download/v5.0.0/premake-5.0.0-windows.zip' '15e63506eed5dfd526b96c8e957a7feff2be6cfe70f46e353bfe4813b82e2fdc' '' "$root/envs/windows/premake"
 Fetch 'event.tar.gz' 'https://github.com/libevent/libevent/releases/download/release-2.1.13-stable/libevent-2.1.13-stable.tar.gz' 'f7e9383b8c0baa81b687e5b5eecc01beefaf1b19b64151d95ed61647fe7a315c' 'libevent-2.1.13-stable' "$source/event"
 Fetch 'sqlite.zip' 'https://www.sqlite.org/2026/sqlite-amalgamation-3530300.zip' '646421e12aac110282ef8cc68f1a62d4bb15fc7b8f09da0b53e29ee690500431' 'sqlite-amalgamation-3530300' "$source/sqlite3"
 Fetch 'lzma.tar.gz' 'https://github.com/tukaani-project/xz/releases/download/v5.8.3/xz-5.8.3.tar.gz' '3d3a1b973af218114f4f889bbaa2f4c037deaae0c8e815eec381c3d546b974a0' 'xz-5.8.3' "$source/lzma"

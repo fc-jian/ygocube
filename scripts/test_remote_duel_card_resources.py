@@ -34,6 +34,42 @@ PACKAGE_SPEC.loader.exec_module(PACKAGE)
 
 
 class RemoteDuelResourceApplyTests(unittest.TestCase):
+    def test_windbot_uses_the_new_catalogue_without_overwriting_the_previous_release(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            stage, release = root / 'stage', root / 'releases/new'
+            config_file = root / 'shared/config.yaml'
+            decks = config_file.parent / 'bot/Decks'
+            old_database = root / 'releases/old/assets/windbot-cards.cdb'
+            new_database = release / 'assets/windbot-cards.cdb'
+            host = release / 'srvpro/ygopro'
+            for path in (stage, decks, old_database.parent, new_database.parent, host / 'expansions'):
+                path.mkdir(parents=True)
+            helper = SCRIPT.parent / 'windbot/prepare-database.py'
+            (stage / 'prepare-windbot-database.py').write_bytes(helper.read_bytes())
+            (decks / 'fixture.ydk').write_text('#main\n2\n', encoding='utf-8')
+            for database, code, name in (
+                (host / 'cards.cdb', 1, 'base'),
+                (host / 'expansions/test-release.cdb', 1, 'expansion'),
+                (host / 'expansions/test-update.cdb', 2, 'extra'),
+            ):
+                with closing(sqlite3.connect(database)) as connection:
+                    connection.executescript('CREATE TABLE datas(id INTEGER PRIMARY KEY); CREATE TABLE texts(id INTEGER PRIMARY KEY, name TEXT);')
+                    connection.execute('INSERT INTO datas VALUES(?)', (code,))
+                    connection.execute('INSERT INTO texts VALUES(?,?)', (code, name))
+                    connection.commit()
+            old_database.write_bytes(b'previous release')
+            os.link(old_database, new_database)
+            config = {'windbot': {'enabled': True, 'cwd': 'bot', 'database': str(old_database)}}
+
+            digest = REMOTE.rebuild_windbot_database(stage, release, config_file, config)
+
+            self.assertEqual(digest, REMOTE.sha256(new_database))
+            self.assertEqual(config['windbot']['database'], str(root / 'current/assets/windbot-cards.cdb'))
+            self.assertEqual(old_database.read_bytes(), b'previous release')
+            with closing(sqlite3.connect(new_database)) as connection:
+                self.assertEqual(connection.execute('SELECT id, name FROM texts ORDER BY id').fetchall(), [(1, 'expansion'), (2, 'extra')])
+
     def test_catalogue_retries_transient_timeouts_but_keeps_failures_fatal(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             release = Path(directory)

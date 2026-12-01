@@ -117,6 +117,9 @@ printf '%s\n' "$OLD_CUBE_RELEASE" > "$BACKUP/previous-release.txt"
 cp -f "$STAGE/apply-duel.py" "$BACKUP/apply-duel.py"
 cp -f "$STAGE/apply.sh" "$BACKUP/apply.sh"
 cp -f "$STAGE/transaction.sh" "$BACKUP/transaction.sh"
+if [[ -f "$STAGE/prepare-windbot-database.py" ]]; then
+  cp -f "$STAGE/prepare-windbot-database.py" "$BACKUP/prepare-windbot-database.py"
+fi
 [[ -f "$OLD_NAMES" ]] && cp -f "$OLD_NAMES" "$BACKUP/ygocdb_cards.json" || true
 [[ -f "$ROOT/shared/assets/resource-manifest.json" ]] && cp -f "$ROOT/shared/assets/resource-manifest.json" "$BACKUP/resource-manifest.json" || true
 touch "$BACKUP/RESOURCES_BACKED_UP"

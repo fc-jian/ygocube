@@ -15,7 +15,7 @@ python3 scripts/windbot/prepare-database.py /path/to/ygopro/cards.cdb /path/to/o
 
 兼容补丁仅把上游两处列表元素的元组交换改成临时变量交换，不改变 AI 逻辑。Mono 运行时打包包含许可文件。Windows 使用 .NET Framework 4.8；若用 Mono 交叉构建，需要将上游 `ThirdParty/sqlite/{x64,x86}` 复制至输出根目录同名子目录。
 
-根 `config.yaml` 的 `windbot` 配置见示例。所有路径相对配置文件，生产只在 `${YGODUEL_ALY_ROOT}/shared/config.yaml` 启用。WindBot CDB 由正式 CDB 加按名称排序的 expansion CDB 合并，后加载覆盖同号；不改原资源。以后卡库更新须重新生成并核验此派生文件。
+根 `config.yaml` 的 `windbot` 配置见示例。所有路径相对配置文件，生产只在 `${YGODUEL_ALY_ROOT}/shared/config.yaml` 启用。WindBot CDB 先加载正式 CDB，再按文件名顺序加载 expansion CDB，同号使用后加载的记录。资源发布会在独立 Duel 的候选 release 中重建 `assets/windbot-cards.cdb`，核验所有随包卡组和 SQLite 完整性，并记录文件哈希。启用后的配置指向 `current/assets/windbot-cards.cdb`，回滚同时恢复上一版 release 和配置。
 
 不开放 WindBot 自带 HTTP ServerMode；API 直接使用无 shell 的参数数组启动固定程序，Host/Port/密码由服务端决定。默认最多 4 个进程，建房全局冷却 3 秒；同房重连不重复创建。机器人对战不限时，玩家 WebSocket 断连后立即关闭房间、宿主与机器人；连接接管除外，API 停止时回收子进程。机器人继承独立 Duel 服务的普通用户权限及 systemd 生命周期，不接入 Cube srvpro。
 

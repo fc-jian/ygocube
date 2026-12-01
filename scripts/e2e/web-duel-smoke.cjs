@@ -11,10 +11,15 @@ const root = path.resolve(__dirname, "../.."),
 const apiRoot = path.join(root, "cube/apps/api"),
   proto = require(path.join(root, "cube/packages/duel-protocol/dist"));
 const { WebSocket } = require(path.join(apiRoot, "node_modules/ws"));
+const hostEntry = process.platform === "win32" ? "ygopro.exe" : "ygopro";
+const hostBinary = path.resolve(process.env.YGOPRO_HOST || path.join(root,
+  process.platform === "win32" ? "srvpro/ygopro/ygopro.exe" : "ygopro/bin/release/ygopro"));
 const children = [],
   sockets = [];
 let gamePort, httpPort, apiPort, tid, mid, room, fixtureDeck;
 const standaloneCredentials = {};
+const expansionEffectCode = Number(process.env.EXPANSION_EFFECT_CODE || 100278001);
+const expansionEffectTarget = Number(process.env.EXPANSION_EFFECT_TARGET_CODE || 100278002);
 const delay = (ms) => new Promise((r) => setTimeout(r, ms));
 function linkFixture(source, target) {
   if (process.platform !== 'win32') return fs.symlinkSync(source, target);
@@ -216,7 +221,7 @@ async function connect(pid) {
   for (const entry of fs.readdirSync(path.join(root, "srvpro/ygopro"))) {
     if (["replay", "deck", ...(process.platform === "win32" ? ["ygopro"] : ["ygopro.exe"])].includes(entry)) continue;
     linkFixture(
-      entry === "ygopro" ? path.join(root, "ygopro/bin/release/ygopro") : path.join(root, "srvpro/ygopro", entry),
+      entry === hostEntry ? hostBinary : path.join(root, "srvpro/ygopro", entry),
       path.join(serverDir, "ygopro", entry),
     );
   }
@@ -302,25 +307,19 @@ async function connect(pid) {
   }
 
   if (process.env.EXPANSION_EFFECT) {
-    const effectCode = Number(process.env.EXPANSION_EFFECT_CODE || 100268005);
-    const effectCard = cards.get(effectCode);
-    assert(effectCard, "expansion effect card metadata must exist");
-    assert(fs.existsSync(path.join(root, `srvpro/ygopro/expansions/script/c${effectCode}.lua`)),
+    assert(cards.get(expansionEffectCode), "expansion effect card metadata must exist");
+    assert(fs.existsSync(path.join(root, `srvpro/ygopro/expansions/script/c${expansionEffectCode}.lua`)),
       "expansion effect script must be installed");
-    const target = cards.getMany(cards.allCodes()).find(
-      (card) => card.code !== effectCode && !card.alias &&
-        (card.race & 0x20) !== 0 && (card.attribute & 0x20) !== 0,
-    );
-    assert(target, "expansion effect must have a legal search target");
+    assert(cards.get(expansionEffectTarget), "expansion effect must have a legal search target");
     const fillers = normals.filter(
-      (code) => code !== effectCode && code !== target.code,
+      (code) => code !== expansionEffectCode && code !== expansionEffectTarget,
     ).slice(0, 38);
     assert.equal(fillers.length, 38);
     fixtureDeck.main = [
       ...fillers.slice(0, 20),
-      effectCode,
+      expansionEffectCode,
       ...fillers.slice(20),
-      target.code,
+      expansionEffectTarget,
     ];
     assert.equal(fixtureDeck.main.length, 40);
   }
@@ -413,13 +412,11 @@ async function connect(pid) {
       );
     }, "standalone duel");
     if (process.env.EXPANSION_EFFECT) {
-      const effectCode = Number(process.env.EXPANSION_EFFECT_CODE || 100268005);
-      const targetCode = fixtureDeck.main.at(-1);
       const handled = new Map();
       let summoned = false, activated = false, selected = false;
       const targetReachedHand = () => [a, b].some((client) =>
         client.state.cards.some(
-          (card) => card.code === targetCode && card.location === 2,
+          (card) => card.code === expansionEffectTarget && card.location === 2,
         ),
       );
       await until(() => {
@@ -431,17 +428,27 @@ async function connect(pid) {
           handled.set(c, c.id);
           if (q.kind === "command") {
             const action = q.choices.find(
-              (choice) => choice.label === "activate" && choice.code === effectCode,
+              (choice) => choice.label === "activate" && choice.code === expansionEffectCode,
             ) || q.choices.find(
-              (choice) => choice.label === "summon" && choice.code === effectCode,
+              (choice) => choice.label === "summon" && choice.code === expansionEffectCode,
             );
-            assert(action, "expansion summon or ignition effect available");
+            assert(action, "expansion summon or effect available");
             if (action.label === "activate") activated = true;
             if (action.label === "summon") summoned = true;
             c.send(1, proto.integer(action.value));
+          } else if (q.kind === "yesno" && q.choices[0].code === expansionEffectCode) {
+            activated = true;
+            c.send(1, proto.integer(q.choices[0].value));
+          } else if (q.kind === "chain") {
+            const effect = q.choices.find((choice) => choice.code === expansionEffectCode);
+            assert(effect || q.cancel, "unrelated mandatory chain during expansion probe");
+            if (effect) activated = true;
+            c.send(1, proto.integer(effect?.value ?? -1));
           } else if (q.kind === "cards") {
+            const target = q.choices.find((choice) => choice.code === expansionEffectTarget);
+            assert(target, "expansion effect must offer the expected search target");
             selected = true;
-            c.send(1, proto.encodeSelection(q, q.choices.slice(0, Math.max(1, q.min)).map((choice) => choice.index)));
+            c.send(1, proto.encodeSelection(q, [target.index]));
           } else if (q.kind === "place") {
             c.send(1, proto.encodeSelection(q, q.choices.slice(0, Math.max(1, q.min)).map((choice) => choice.index)));
           } else if (q.cancel) c.send(1, proto.integer(-1));
@@ -449,8 +456,8 @@ async function connect(pid) {
           else throw Error("Unexpected expansion prompt " + q.kind);
         }
         return summoned && activated && selected && targetReachedHand();
-      }, 'expansion ignition effect resolved');
-      console.log(`PASS expansion script ${effectCode}: summon, activate, search ${targetCode} from deck`);
+      }, 'expansion effect resolved');
+      console.log(`PASS expansion script ${expansionEffectCode}: summon, activate, search ${expansionEffectTarget} from deck`);
     }
     const observed = await rest("/public/duel/watch", null, {
       room: alice.room,

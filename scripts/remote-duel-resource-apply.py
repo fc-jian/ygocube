@@ -17,6 +17,7 @@ import signal
 import tarfile
 import sqlite3
 import subprocess
+import sys
 import time
 from urllib.parse import quote
 from urllib.request import urlopen
@@ -541,6 +542,24 @@ def parse_config(api_modules: Path, config_file: Path) -> dict:
     return value
 
 
+def rebuild_windbot_database(stage: Path, release: Path, config_file: Path, config: dict) -> str | None:
+    windbot = config.get("windbot") or {}
+    if windbot.get("enabled") is not True:
+        return None
+    decks = config_file.parent / (windbot.get("cwd") or "data/windbot") / "Decks"
+    if not any(decks.glob("*.ydk")):
+        raise RuntimeError("enabled WindBot has no deck templates to validate")
+
+    relative_database = Path("assets/windbot-cards.cdb")
+    database = release / relative_database
+    # The staged database may be a hard link to the previous release.
+    database.unlink(missing_ok=True)
+    run(sys.executable, str(stage / "prepare-windbot-database.py"),
+        str(release / "srvpro/ygopro/cards.cdb"), str(database), str(decks))
+    windbot["database"] = str(release.parent.parent / "current" / relative_database)
+    return sha256(database)
+
+
 def resource_component_files(release: Path) -> dict[str, str]:
     """Hash the actual configured resources, including shared Cube paths."""
     release = release.resolve(strict=True)
@@ -691,6 +710,14 @@ def verify_current_resources(cube_root: Path, duel_root: Path) -> dict:
         cube_root / "shared/assets", duel_root / "current/assets", manifest,
     ):
         raise RuntimeError("live Cube and Duel resource generations differ")
+    current = duel_root / "current"
+    resources = current / "resources.json"
+    windbot_sha = json.loads(resources.read_text(encoding="utf-8")).get("windbotCards") if resources.is_file() else None
+    if windbot_sha is not None:
+        database = current / "assets/windbot-cards.cdb"
+        if not database.is_file() or sha256(database) != windbot_sha:
+            raise RuntimeError("live WindBot card database does not match its release")
+        state["windbotCardsSha256"] = windbot_sha
     return {"ok": True, "managedResourceHardlinks": linked, **state}
 
 
@@ -1032,6 +1059,9 @@ def deploy(cube_root: Path, duel_root: Path, release_id: str, *, defer_start: bo
             manifest,
         )
 
+        config_file = duel_root / "shared" / "config.yaml"
+        config = parse_config(old / "api" / "node_modules", config_file)
+        windbot_sha = rebuild_windbot_database(stage, new, config_file, config)
         resources_path = new / "resources.json"
         resources = json.loads(resources_path.read_text(encoding="utf-8")) if resources_path.is_file() else {}
         for name in ("ygopro", "cards.cdb", "strings.conf", "lflist.conf"):
@@ -1041,6 +1071,10 @@ def deploy(cube_root: Path, duel_root: Path, release_id: str, *, defer_start: bo
         resources["cardNames"] = sha256(new / "assets" / "ygocdb_cards.json")
         resources["resourceManifest"] = cube_resource_state["resourceManifestSha256"]
         resources["picsAvif"] = duel_avif_fingerprint
+        if windbot_sha is not None:
+            resources["windbotCards"] = windbot_sha
+        else:
+            resources.pop("windbotCards", None)
         atomic_write_text(resources_path, json.dumps(resources, ensure_ascii=False, indent=2) + "\n")
         atomic_write_text(
             new / "resource-sync.json",
@@ -1060,8 +1094,6 @@ def deploy(cube_root: Path, duel_root: Path, release_id: str, *, defer_start: bo
         )
         set_release_ownership(new)
 
-        config_file = duel_root / "shared" / "config.yaml"
-        config = parse_config(old / "api" / "node_modules", config_file)
         config.setdefault("server", {}).update(
             cards_cdb=str(duel_root / "current/srvpro/ygopro/cards.cdb"),
             strings_conf=str(duel_root / "current/srvpro/ygopro/strings.conf"),

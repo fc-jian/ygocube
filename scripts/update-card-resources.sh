@@ -1244,7 +1244,8 @@ PY
   ssh_upload "$archive" "$ALY_ROOT/.staging/card-sync-$RELEASE_ID/payload.tar.gz"
   ssh_upload "$ROOT_DIR/scripts/remote-resource-apply.sh" "$ALY_ROOT/.staging/card-sync-$RELEASE_ID/apply.sh"
   ssh_upload "$ROOT_DIR/scripts/remote-duel-resource-apply.py" "$ALY_ROOT/.staging/card-sync-$RELEASE_ID/apply-duel.py"
-  ssh_exec "set -eu; chmod 700 '$ALY_ROOT/.staging/card-sync-$RELEASE_ID/apply.sh' '$ALY_ROOT/.staging/card-sync-$RELEASE_ID/apply-duel.py'; python3 -m py_compile '$ALY_ROOT/.staging/card-sync-$RELEASE_ID/apply-duel.py'" 60
+  ssh_upload "$ROOT_DIR/scripts/windbot/prepare-database.py" "$ALY_ROOT/.staging/card-sync-$RELEASE_ID/prepare-windbot-database.py"
+  ssh_exec "set -eu; cd '$ALY_ROOT/.staging/card-sync-$RELEASE_ID'; chmod 700 apply.sh apply-duel.py; python3 -m py_compile apply-duel.py prepare-windbot-database.py" 60
   ssh_upload "$ROOT_DIR/scripts/remote-resource-transaction.sh" "$ALY_ROOT/.staging/card-sync-$RELEASE_ID/transaction.sh"
   ssh_upload "$STATE_DIR/expected-server-manifest.sha256" "$ALY_ROOT/.staging/card-sync-$RELEASE_ID/expected-server-manifest.sha256"
   if ! ssh_exec "bash '$ALY_ROOT/.staging/card-sync-$RELEASE_ID/transaction.sh' apply --cube-root '$ALY_ROOT' --duel-root '$ALY_DUEL_ROOT' --id '$RELEASE_ID'" 900; then
