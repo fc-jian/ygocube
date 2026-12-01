@@ -332,7 +332,7 @@ bash scripts/update-card-resources.sh test --skip-e2e
 客户端 `pack/` 与 `corres_srv.ini` 不在发布归档，
 重复 `prepare --refresh-names` 的 expansion manifest 和受管理文件哈希稳定。
 在隔离 API/数据库中检查新扩展卡可搜索、编号查询和卡图可用，并用当前包中的固定夹具
-（默认 `100268005`）实际执行至少一个扩展卡效果；正式发布前仍需补跑完整 Cube E2E
+（默认召唤 `100278001` 并检索 `100278002`）执行至少一个扩展卡效果。正式发布前还要补跑完整 Cube E2E
 和 BO3 模拟赛。
 
 服务尚未启动时可以先运行：

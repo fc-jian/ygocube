@@ -37,8 +37,8 @@ test 验证，而不是只看编译命令成功。若二进制明显小于已知
 - 至少执行一个先行卡效果，覆盖召唤/发动、卡组选择、连锁处理/送墓等实际
   ocgcore 链路。全量元数据检查不等于逐一卡片效果实现均通过，应明确样例范围。
 - 可用隔离探针：`EXPANSION_CODE=<code> STANDALONE_ONLY=1 STANDALONE_MATCH=1
-  /usr/bin/node scripts/e2e/web-duel-smoke.cjs`；本轮 `EXPANSION_EFFECT=1` 使用
-  固定的「优秀精灵」与装备卡夹具。测试必须在独立目录/数据库/房间执行。
+  /usr/bin/node scripts/e2e/web-duel-smoke.cjs`。`EXPANSION_EFFECT=1` 使用
+  「黑犬兽 咆」（`100278001`）及其从卡组检索的「通向冥府的阶梯」（`100278002`）。测试必须在独立目录、数据库和房间进行。
 - 若 WebSocket 反复连接，检查实际关闭码和 srvpro 日志。曾遇到代理统一使用
   loopback 后被全局 `BAD IP` 封禁；不要用关闭超时/取消所有协议检查来掩盖问题。
 - Git 提交前检查根仓库和 submodule 的全部差异、运行时资源及敏感信息。
