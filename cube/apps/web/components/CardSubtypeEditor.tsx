@@ -3,22 +3,21 @@
 import { useId, useRef, useState, type KeyboardEvent } from 'react';
 import { CARD_SUBTYPES, CARD_SUBTYPE_TAG_LIMIT, type CardSubtype, type CardSubtypeTag } from '@ygocube/shared';
 
-type Locale = 'zh' | 'en';
-type Option = { tag: CardSubtypeTag; zh: string; en: string; keywords?: string };
+type Option = { tag: CardSubtypeTag; label: string; keywords?: string };
 
 const categoryOptions: Option[] = [];
 const subtypeOptions: Option[] = [];
-for (const [tag, [, flag, zh, en]] of Object.entries(CARD_SUBTYPES)) {
+for (const [tag, [, flag, label, keywords]] of Object.entries(CARD_SUBTYPES)) {
   const list = typeof flag === 'number' ? subtypeOptions : categoryOptions;
-  list.push({ tag: tag as CardSubtype, zh, en });
+  list.push({ tag: tag as CardSubtype, label, keywords });
 }
 const options: Option[] = [
   ...categoryOptions,
-  { tag: '(', zh: '(', en: '(', keywords: '左括号 left open' },
-  { tag: ')', zh: ')', en: ')', keywords: '右括号 right close' },
-  { tag: 'and', zh: '与', en: 'AND' },
-  { tag: 'or', zh: '或', en: 'OR' },
-  { tag: 'not', zh: '非', en: 'NOT' },
+  { tag: '(', label: '(', keywords: '左括号 left open' },
+  { tag: ')', label: ')', keywords: '右括号 right close' },
+  { tag: 'and', label: '与' },
+  { tag: 'or', label: '或' },
+  { tag: 'not', label: '非' },
   ...subtypeOptions,
 ];
 const optionByTag = new Map(options.map((option) => [option.tag, option]));
@@ -44,28 +43,18 @@ function tagColor(tag: CardSubtypeTag): string {
   return definition ? frameColors[subtype] ?? categoryColors[definition[0]] : 'border-slate-500 bg-slate-700 text-slate-100';
 }
 
-const labels = {
-  zh: {
-    label: '子类型组合', placeholder: '输入标签关键词', none: '没有匹配的标签。',
-    help: '例如（融合 或 同调）与 非 调整。优先级为「非」「与」「或」。点击标签删除，左右键移动插入位置。',
-    invalid: '请配对括号，用「与」或「或」连接条件，并在「非」后接一个标签或括号组。',
-    limit: `最多 ${CARD_SUBTYPE_TAG_LIMIT} 个标签。`,
-    remove: (tag: string) => `删除 ${tag}`,
-  },
-  en: {
-    label: 'Subtype expression', placeholder: 'Find a tag', none: 'No matching tags.',
-    help: 'Try (Fusion OR Synchro) AND NOT Tuner. NOT binds before AND, then OR. Click a tag to remove it. Use arrow keys to move the insertion point.',
-    invalid: 'Match parentheses, join terms with AND or OR, and follow NOT with a tag or a group.',
-    limit: `Up to ${CARD_SUBTYPE_TAG_LIMIT} tags.`,
-    remove: (tag: string) => `Remove ${tag}`,
-  },
+const text = {
+  label: '子类型组合', placeholder: '输入标签关键词', none: '没有匹配的标签。',
+  help: '例如（融合 或 同调）与 非 调整。优先级为「非」「与」「或」。点击标签删除，左右键移动插入位置。',
+  invalid: '请配对括号，用「与」或「或」连接条件，并在「非」后接一个标签或括号组。',
+  limit: `最多 ${CARD_SUBTYPE_TAG_LIMIT} 个标签。`,
+  remove: (tag: string) => `删除 ${tag}`,
 };
 
-export function CardSubtypeEditor({ expression, onChange, invalid, locale }: {
+export function CardSubtypeEditor({ expression, onChange, invalid }: {
   expression: string;
   onChange: (expression: string) => void;
   invalid: boolean;
-  locale: Locale;
 }) {
   const id = useId();
   const input = useRef<HTMLInputElement>(null);
@@ -76,10 +65,9 @@ export function CardSubtypeEditor({ expression, onChange, invalid, locale }: {
   const tags = expression ? expression.split(' ') as CardSubtypeTag[] : [];
   const position = Math.min(cursor ?? tags.length, tags.length);
   const full = tags.length >= CARD_SUBTYPE_TAG_LIMIT;
-  const text = labels[locale];
   const query = keyword.normalize('NFKC').trim().toLowerCase();
-  const suggestions = options.filter(({ tag, zh, en, keywords }) =>
-    [tag, zh, en, keywords ?? ''].some((label) => label.toLowerCase().includes(query)));
+  const suggestions = options.filter(({ tag, label, keywords }) =>
+    [tag, label, keywords ?? ''].some((term) => term.toLowerCase().includes(query)));
   const expanded = open && !full && suggestions.length > 0;
   const active = Math.min(highlighted, suggestions.length - 1);
   const optionId = (index: number) => `${id}-option-${index}`;
@@ -133,14 +121,14 @@ export function CardSubtypeEditor({ expression, onChange, invalid, locale }: {
   }
 
   const controls = tags.map((tag, index) => {
-    const label = optionByTag.get(tag)?.[locale] ?? tag;
+    const label = optionByTag.get(tag)?.label ?? tag;
     const removeLabel = text.remove(label);
     return <button key={`${index}-${tag}`} type="button" data-card-subtype-tag={tag}
       className={`${chip} ${tagColor(tag)} hover:brightness-90`} aria-label={removeLabel} title={removeLabel}
       onClick={() => remove(index)}>{label}</button>;
   });
   controls.splice(position, 0, (
-    <input key="input" id={id} ref={input} className="min-w-[7rem] grow bg-transparent px-1 py-1 text-sm"
+    <input key="input" id={id} ref={input} className="min-w-[min(7rem,100%)] grow bg-transparent px-1 py-1 text-sm"
       type="text" role="combobox" aria-autocomplete="list" aria-expanded={expanded} autoComplete="off"
       aria-controls={expanded ? `${id}-list` : undefined}
       aria-activedescendant={expanded ? optionId(active) : undefined}
@@ -152,7 +140,7 @@ export function CardSubtypeEditor({ expression, onChange, invalid, locale }: {
   ));
 
   return (
-    <div className="grid min-w-0 gap-1" onBlur={(event) => {
+    <div className="grid min-w-0 grid-cols-1 gap-1" onBlur={(event) => {
       if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
     }}>
       <label htmlFor={id}>{text.label}</label>
@@ -168,7 +156,7 @@ export function CardSubtypeEditor({ expression, onChange, invalid, locale }: {
                 <button id={optionId(index)} role="option" type="button" tabIndex={-1} aria-selected={index === active}
                   className="w-full rounded px-2 py-1 text-left text-sm aria-selected:bg-slate-700"
                   onMouseDown={(event) => event.preventDefault()} onMouseEnter={() => setHighlighted(index)}
-                  onClick={() => insert(option.tag)}><span className={`${chip} ${tagColor(option.tag)}`}>{option[locale]}</span></button>
+                  onClick={() => insert(option.tag)}><span className={`${chip} ${tagColor(option.tag)}`}>{option.label}</span></button>
               </li>
             ))}
           </ul>

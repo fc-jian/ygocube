@@ -7,6 +7,7 @@ import { readEventStream } from './eventStream';
 // SSE stream per tournament (dev_docs/07 §2.3): reconnect + refetch full state.
 export function useTournamentStream(tid: string | null, identity: Identity | null, onEvent?: (event: string, data: any) => void) {
   const [connected, setConnected] = useState(false);
+  const [isOffline, setOffline] = useState(false);
   const onEventRef = useRef(onEvent);
 
   useEffect(() => {
@@ -18,12 +19,19 @@ export function useTournamentStream(tid: string | null, identity: Identity | nul
       setConnected(false);
       return;
     }
-    const controller = new AbortController();
+    let active: AbortController | null = null;
+    let streaming = false;
+    let offline = !navigator.onLine;
+    setOffline(offline);
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
     let closed = false;
     let retry = 0;
 
     const connect = async () => {
+      if (closed || offline || active) return;
+      const controller = new AbortController();
+      active = controller;
+      const timeout = setTimeout(() => controller.abort(), 5_000);
       try {
         // Explicit headers keep concurrent players in the same tournament isolated.
         // Scoped cookies remain available for legacy links and no-token sessions.
@@ -34,7 +42,8 @@ export function useTournamentStream(tid: string | null, identity: Identity | nul
           cache: 'no-store',
           signal: controller.signal,
         });
-        if (closed) return;
+        clearTimeout(timeout);
+        if (closed || active !== controller || controller.signal.aborted) return;
         if (!response.ok) {
           if (response.status === 401) onEventRef.current?.('auth-required', null);
           throw new Error(`STREAM_HTTP_${response.status}`);
@@ -43,12 +52,13 @@ export function useTournamentStream(tid: string | null, identity: Identity | nul
           throw new Error('INVALID_EVENT_STREAM');
         }
         retry = 0;
+        streaming = true;
         setConnected(true);
         // Events missed while offline are recovered by fetching current state.
         onEventRef.current?.('reconnect', null);
         const known = new Set(['phase', 'pack', 'pick', 'pause', 'deck', 'match', 'notice']);
         await readEventStream(response, ({ event, data }) => {
-          if (closed || !known.has(event)) return;
+          if (closed || active !== controller || !known.has(event)) return;
           try {
             onEventRef.current?.(event, JSON.parse(data));
           } catch (error) {
@@ -58,18 +68,54 @@ export function useTournamentStream(tid: string | null, identity: Identity | nul
       } catch {
         // Transport failures and stream EOF share the bounded reconnect policy.
       } finally {
-        if (closed) return;
+        clearTimeout(timeout);
+        if (closed || active !== controller) return;
+        active = null;
+        streaming = false;
         setConnected(false);
         retry++;
         retryTimer = setTimeout(() => void connect(), Math.min(5000, 500 * Math.pow(2, retry)));
       }
     };
-    const stop = () => {
-      closed = true;
+    const disconnect = () => {
       if (retryTimer) clearTimeout(retryTimer);
-      controller.abort();
+      active?.abort();
+      active = null;
+      streaming = false;
       setConnected(false);
     };
+    const onOffline = () => {
+      offline = true;
+      setOffline(true);
+      disconnect();
+    };
+    const recover = () => {
+      if (closed) return;
+      offline = !navigator.onLine;
+      setOffline(offline);
+      if (offline) return;
+      // A background tab may have missed events even on a surviving stream.
+      onEventRef.current?.('reconnect', null);
+      if (!streaming) {
+        disconnect();
+        retry = 0;
+        void connect();
+      }
+    };
+    const onVisible = () => { if (!document.hidden) recover(); };
+    const onShow = (event: PageTransitionEvent) => { if (event.persisted) recover(); };
+    const stop = () => {
+      closed = true;
+      disconnect();
+      window.removeEventListener('online', recover);
+      window.removeEventListener('offline', onOffline);
+      window.removeEventListener('pageshow', onShow);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+    window.addEventListener('online', recover);
+    window.addEventListener('offline', onOffline);
+    window.addEventListener('pageshow', onShow);
+    document.addEventListener('visibilitychange', onVisible);
     const unsubscribe = onPlayerLogout(identity, stop);
     void connect();
     return () => { unsubscribe(); stop(); };
@@ -79,7 +125,7 @@ export function useTournamentStream(tid: string | null, identity: Identity | nul
     // full state refetch handled by callers via api('/t/:tid/state')
   }, []);
 
-  return { connected, refetch };
+  return { connected, isOffline, refetch };
 }
 
 /**
@@ -107,7 +153,7 @@ export function useTournamentFallbackPolling({
     if (!enabled || connected) return;
     let busy = false;
     const run = async () => {
-      if (busy || document.visibilityState === 'hidden') return;
+      if (busy || !navigator.onLine || document.visibilityState === 'hidden') return;
       busy = true;
       try {
         await onPollRef.current();
@@ -116,13 +162,6 @@ export function useTournamentFallbackPolling({
       }
     };
     const timer = window.setInterval(() => void run(), intervalMs);
-    const onVisibilityChange = () => {
-      if (document.visibilityState === 'visible') void run();
-    };
-    document.addEventListener('visibilitychange', onVisibilityChange);
-    return () => {
-      window.clearInterval(timer);
-      document.removeEventListener('visibilitychange', onVisibilityChange);
-    };
+    return () => window.clearInterval(timer);
   }, [connected, enabled, intervalMs]);
 }

@@ -1,6 +1,7 @@
 'use client';
+import { tournamentStatus } from './tournament-workflow-text';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { CardWithTooltip } from './CardImage';
 import { IdentityWidget, LocalPicsSetting } from './IdentityWidget';
 import { FontSizeSetting } from './FontSizeController';
@@ -9,6 +10,7 @@ import { CardInfo } from '@/lib/types';
 import { flipIds } from '@/lib/useFlip';
 
 export interface DraftState {
+  serverNow?: number;
   id: number;
   name: string;
   status: string;
@@ -52,27 +54,22 @@ export interface DraftState {
   deck: { main: number[]; extra: number[]; side: number[]; lockedAt: string | null };
 }
 
-const STATUS_TEXT: Record<string, string> = {
-  registration: '报名中',
-  drafting: '选牌中',
-  deckbuilding: '构筑中',
-  matches: '对战中',
-  finished: '已结束',
-};
-
-// 每秒 tick，驱动倒计时实时更新（dev_docs/06 §2）
-export function useNowTick(active: boolean): number {
-  const [now, setNow] = useState(() => Date.now());
+// Anchor to the response clock. Wall-clock corrections on a player's device
+// must not consume reserve time or trigger a premature expiry refresh.
+export function useNowTick(active: boolean, serverNow?: number): number {
+  const offset = useMemo(() => (serverNow ?? Date.now()) - performance.now(), [serverNow]);
+  const [, tick] = useState(0);
   useEffect(() => {
     if (!active) return;
-    const t = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(t);
+    const timer = window.setInterval(() => tick(n => n + 1), 1000);
+    return () => window.clearInterval(timer);
   }, [active]);
-  return now;
+  return offset + performance.now();
 }
 
 export function TopBar({
   state,
+  now,
   pid,
   token,
   tid,
@@ -84,6 +81,7 @@ export function TopBar({
   onLeaveRegistration,
 }: {
   state: DraftState;
+  now: number;
   pid: string;
   token: string;
   tid: string;
@@ -104,8 +102,7 @@ export function TopBar({
   const me = state.players.find((p) => p.playerId === pid);
   const readyCount = state.players.filter((p) => p.ready === true).length;
   const draftStartConfirmation = state.draftStartConfirmation;
-  const formatText = cfg.matchFormat === 'round_robin' ? '单循环' : cfg.matchFormat === 'double_elimination' ? '双败淘汰' : cfg.matchFormat === 'swiss' ? `瑞士 ${String(cfg.swissRoundCount ?? '-')} 轮${Number(cfg.playoffSize ?? 0) ? ` + Top ${String(cfg.playoffSize)} 淘汰` : ''}` : '历史自动赛制';
-  const now = useNowTick(!!pack?.isMyTurn && !!pack?.deadlineAt);
+  const formatText = cfg.matchFormat === 'round_robin' ? '单循环' : cfg.matchFormat === 'double_elimination' ? '双败淘汰' : cfg.matchFormat === 'swiss' ? `瑞士 ${String(cfg.swissRoundCount ?? '-')} 轮${Number(cfg.playoffSize ?? 0) ? ` + 前 ${String(cfg.playoffSize)} 名淘汰赛` : ''}` : '历史自动赛制';
 
   const secondsLeft = pack?.pausedRemainingMs !== undefined
     ? Math.max(0, Math.ceil(pack.pausedRemainingMs / 1000))
@@ -132,7 +129,7 @@ export function TopBar({
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-2.5">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <span className="flex items-center gap-2 text-sm font-bold text-gold"><i className="h-2 w-2 rounded-full bg-emerald-300 shadow-[0_0_12px_rgba(110,231,183,0.8)]" />{state.name}</span>
-          <span className="rounded-full border border-emerald-200/10 bg-felt-edge px-2.5 py-0.5 text-xs text-slate-200">{STATUS_TEXT[state.status] ?? state.status}</span>
+          <span className="rounded-full border border-emerald-200/10 bg-felt-edge px-2.5 py-0.5 text-xs text-slate-200">{tournamentStatus[state.status] ?? state.status}</span>
           {state.frozen && <span className="rounded bg-red-900 px-2 py-0.5 text-xs text-red-200">管理员冻结</span>}
           <button onClick={() => setShowInfo((v) => !v)} className="rounded bg-felt-edge px-2 py-0.5 text-xs hover:brightness-110">
             详情

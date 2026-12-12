@@ -838,7 +838,20 @@ export function getConfig(state: TournamentState): Record<string, any> {
   // as an active tournament setting.
   delete persisted.pauseSeconds;
   if (persisted.draftFormat === 'edison_e3' && state.packs.length) persisted.packCount = state.packs.length;
-  return { ...defaults, ...persisted };
+  // Keep an implicit pack size implicit when writing unrelated config updates.
+  return { ...defaults, packSize: undefined, ...persisted };
+}
+
+export function getDraftConfig(state: TournamentState): Record<string, any> {
+  const cfg = getConfig(state);
+  if (cfg.packSize == null) {
+    const seats = draftPlayers(state).length || Number(cfg.maxPlayers);
+    cfg.packSize = seats > 0 ? seats * cfg.packSizeMultiple : defaults.packSize;
+  }
+  if (!['use_all', 'drop_leftover', 'drop_leftover_exact'].includes(cfg.dropMode)) {
+    cfg.dropMode = cfg.dropLeftover === false ? 'use_all' : 'drop_leftover_exact';
+  }
+  return cfg;
 }
 
 export function draftPlayers(state: TournamentState): PlayerState[] {

@@ -5,7 +5,7 @@ import { DG_GUESS_COOLDOWN_MS, type CardInfo, type DgActionRequest, type DgRoomV
 import { CardWithTooltip } from '@/components/CardImage';
 import { GuessCards } from '@/components/guess/GuessCards';
 import { GuessHintButton } from '@/components/guess/GuessHintButton';
-import { fillText, guessText, type GuessLanguage } from '@/components/guess/guess-text';
+import { fillText, guessText } from '@/components/guess/guess-text';
 import { DgPicture } from './DgCanvas';
 import { DgLivePicture, DgLiveSketch } from './DgLiveCanvas';
 import { dgRequest, useDgClock } from './dg-client';
@@ -28,18 +28,17 @@ export function DgAnswer({ label, card, description }: { label: string; card: Ca
   );
 }
 
-function DgGuessPanel({ room, turn, token, language, now, busy, run }: {
+function DgGuessPanel({ room, turn, token, now, busy, run }: {
   room: DgRoomView;
   turn: DgTurnView;
   token: string;
-  language: GuessLanguage;
   now: number;
   busy: boolean;
   run: RunAction;
 }) {
   const [selected, setSelected] = useState<CardInfo | null>(null);
-  const text = dgText[language];
-  const shared = guessText[language];
+  const text = dgText;
+  const shared = guessText;
   const last = room.viewerLastGuess;
   const canGuess = !busy && room.deadlineAt !== null && room.deadlineAt > now
     && (last === null || now - last.at >= DG_GUESS_COOLDOWN_MS);
@@ -62,22 +61,21 @@ function DgGuessPanel({ room, turn, token, language, now, busy, run }: {
       </div>
       <GuessCards mode="select" path={`/rooms/${room.roomId}/cards`} request={dgRequest} token={token}
         selected={new Set(selected ? [selected.code] : [])} choose={setSelected} enabled={!busy}
-        text={shared} language={language} />
+        text={shared} />
     </section>
   );
 }
 
-export function DgTurn({ room, turn, receivedAt, token, language, busy, run }: {
+export function DgTurn({ room, turn, receivedAt, token, busy, run }: {
   room: DgRoomView;
   turn: DgTurnView;
   receivedAt: number;
   token: string | null;
-  language: GuessLanguage;
   busy: boolean;
   run: RunAction;
 }) {
-  const text = dgText[language];
-  const shared = guessText[language];
+  const text = dgText;
+  const shared = guessText;
   const running = room.deadlineAt !== null;
   const { now, seconds, countdown } = useDgClock(room, receivedAt);
   const drawing = room.phase === 'drawing';
@@ -129,7 +127,7 @@ export function DgTurn({ room, turn, receivedAt, token, language, busy, run }: {
             </section>
           )}
           {canGuess && (token && !isDrawer && !solved
-            ? <DgGuessPanel key={turn.number} room={room} turn={turn} token={token} language={language} now={now} busy={busy} run={run} />
+            ? <DgGuessPanel key={turn.number} room={room} turn={turn} token={token} now={now} busy={busy} run={run} />
             : !isDrawer && <section className="guess-panel"><p role="status">{solved ? text.guessedAlready : text.watchingGuess}</p></section>)}
           <section className="guess-panel">
             <h2>{text.solveOrder}</h2>

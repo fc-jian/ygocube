@@ -13,10 +13,10 @@ import { RoomRoster } from '@/components/RoomRoster';
 import { ApiError } from '@/lib/api';
 import { GuessCardName } from './GuessCardName';
 import { GuessCards } from './GuessCards';
-import { GuessFrame, useGuessLanguage } from './GuessFrame';
+import { GuessFrame } from './GuessFrame';
 import { GuessHintButton } from './GuessHintButton';
 import { GUESS_PATH, guessError, guessRequest, sessionKey, useGuessPolling } from './guess-client';
-import { fillText, GuessText } from './guess-text';
+import { guessText, fillText, GuessText } from './guess-text';
 
 function GuessTable({ room, text }: { room: GuessPublicRoomView | GuessRoomView; text: GuessText }) {
   const viewer = 'viewerId' in room ? room : null;
@@ -159,7 +159,7 @@ function GuessHistory({ guesses, text }: { guesses: GuessRoomView['viewerGuesses
 
 export function GuessRoom({ roomId }: { roomId: string }) {
   const router = useRouter();
-  const { text, language, changeLanguage } = useGuessLanguage();
+  const text = guessText;
   const roomPath = `/rooms/${roomId}`;
   const [token, setToken] = useState<string | null | undefined>(undefined);
   const [seatEnded, setSeatEnded] = useState(false);
@@ -296,7 +296,7 @@ export function GuessRoom({ roomId }: { roomId: string }) {
   const spectator = token === null ? watched : null;
   const canJoin = spectator?.phase === 'lobby' || spectator?.phase === 'between_rounds';
   return (
-    <GuessFrame language={language} changeLanguage={changeLanguage}>
+    <GuessFrame>
       <header className="guess-room-head">
         <div className="min-w-0">
           <p className="guess-kicker">{text.roomCode} <span>{roomId}</span></p>
@@ -335,7 +335,7 @@ export function GuessRoom({ roomId }: { roomId: string }) {
             <Link className="guess-nav-link underline" href={`${GUESS_PATH}/pools/${room.poolId}`}>
               {room.poolId === 0 ? text.fullPool : room.poolName}
             </Link>
-            {' · '}{fillText(text.cardCount, { count: room.poolCount.toLocaleString(language) })}
+            {' · '}{fillText(text.cardCount, { count: room.poolCount.toLocaleString('zh-CN') })}
           </p>
           <RoomRoster room={room} players={room.standings} text={text} viewerId={room.viewerId} busy={busy} onManage={act} />
           <div className="flex flex-wrap gap-2">
@@ -353,12 +353,12 @@ export function GuessRoom({ roomId }: { roomId: string }) {
             <PreviousSurrender room={room} text={text} />
             {playing && <>
               <h2>{room.expertMode ? text.nameSearchLabel : text.pool}<span className="guess-muted">
-                {room.expertMode ? ` · ${text.fullPool}` : ` (${room.poolCount.toLocaleString(language)})`}
+                {room.expertMode ? ` · ${text.fullPool}` : ` (${room.poolCount.toLocaleString('zh-CN')})`}
               </span></h2>
               {openingHint && <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1" data-guess-opening-hint>
                 <span className="guess-muted">{text.hintMethods[openingHint.method]}</span>
                 <GuessHintButton hint={openingHint} text={text} />
-                <span className="guess-muted">{fillText(text.hintCandidates, { count: openingHint.candidateCount.toLocaleString(language) })}</span>
+                <span className="guess-muted">{fillText(text.hintCandidates, { count: openingHint.candidateCount.toLocaleString('zh-CN') })}</span>
               </div>}
               {!canGuess && room.currentGuess && room.currentPlayerId && <p className="guess-live-guess" role="status">
                 <GuessWithCard template={text.liveGuess} player={room.currentPlayerId} card={room.currentGuess} text={text} />
@@ -403,7 +403,7 @@ export function GuessRoom({ roomId }: { roomId: string }) {
             </>}
             {room.finishReason && <p className="guess-muted">{text.finishReasons[room.finishReason]}</p>}
             {room.round > 0 && <GuessHistory guesses={room.viewerGuesses} text={text} />}
-            {playing && <GuessCards key={room.round} text={text} language={language} path={`${roomPath}/cards`} token={token} mode="select"
+            {playing && <GuessCards key={room.round} text={text} path={`${roomPath}/cards`} token={token} mode="select"
               searchMode={room.expertMode ? 'name' : 'full'}
               selected={new Set(selected ? [selected.code] : [])} enabled={canGuess && !busy}
               wrongGuesses={new Set(room.viewerWrongGuessCodes ?? [])}

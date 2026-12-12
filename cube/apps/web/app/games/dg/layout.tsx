@@ -3,8 +3,8 @@ import '../guess/guess.css';
 import './dg.css';
 
 export const metadata: Metadata = {
-  title: 'Draw & Guess',
-  description: 'Draw Yu-Gi-Oh! cards and guess each other’s sketches.',
+  title: '你画我猜',
+  description: '与好友轮流绘制游戏王卡片，猜出画中的卡名。',
 };
 
 export default function DgLayout({ children }: { children: React.ReactNode }) {

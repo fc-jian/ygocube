@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
 import type { StandaloneDuelOptions } from "@ygocube/shared";
-import { api } from "@/lib/api";
+import { api, readableDuelMessage } from "@/lib/api";
 import { LocalPicsSetting } from "@/components/IdentityWidget";
 import { banlistChoices, type Banlist } from "@/lib/banlist";
 import "./standalone.css";
@@ -60,7 +60,7 @@ export function StandaloneLobby() {
         <LocalPicsSetting />
       </details>
 
-      {error && <p role="alert">{error}</p>}
+      {error && <p role="alert">{readableDuelMessage(error)}</p>}
       <form onSubmit={join} className="lobby-workspace">
         <section className="standalone-panel">
           <h2>玩家与房间</h2>

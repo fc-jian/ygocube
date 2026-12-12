@@ -7,13 +7,13 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { FormEvent, useCallback, useState } from 'react';
 import type { GuessCreateRequest, GuessPoolSummary, GuessRoomSummary, GuessSession } from '@ygocube/shared';
-import { GuessFrame, useGuessLanguage } from './GuessFrame';
+import { GuessFrame } from './GuessFrame';
 import { GUESS_PATH, guessError, guessRequest, sessionKey, useGuessPolling, useGuessResource } from './guess-client';
-import { fillText } from './guess-text';
+import { guessText, fillText } from './guess-text';
 
 export function GuessLobby() {
   const router = useRouter();
-  const { text, language, changeLanguage } = useGuessLanguage();
+  const text = guessText;
   const [name, setName] = useState('');
   const [playerId, setPlayerId] = useState('');
   const [chosenPoolId, setChosenPoolId] = useState<number | null>(null);
@@ -69,8 +69,8 @@ export function GuessLobby() {
   }
 
   return (
-    <GuessFrame language={language} changeLanguage={changeLanguage}>
-      <header className="guess-room-head"><h1>Guess the Card</h1></header>
+    <GuessFrame>
+      <header className="guess-room-head"><h1>猜卡挑战</h1></header>
       <RecentGameRooms game="guess" text={text} />
       <div className="guess-columns">
         <section className="guess-panel" aria-labelledby="guess-create-title">

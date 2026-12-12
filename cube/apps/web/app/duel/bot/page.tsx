@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import type { DuelBot } from "@ygocube/shared";
-import { api } from "@/lib/api";
+import { api, readableDuelMessage } from "@/lib/api";
 import "@/components/duel/standalone.css";
 export default function BotPage() {
   const [bots, setBots] = useState<DuelBot[]>([]),
@@ -54,7 +54,7 @@ export default function BotPage() {
       <p className="lobby-hint">
         进入房间后选择卡组，准备并开始单局对战。使用无限制禁限卡表。
       </p>
-      {error && <p role="alert">{error}</p>}
+      {error && <p role="alert">{readableDuelMessage(error)}</p>}
       <form onSubmit={enter} className="standalone-panel">
         <label>
           昵称

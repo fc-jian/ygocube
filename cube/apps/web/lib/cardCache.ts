@@ -39,6 +39,7 @@ export async function fetchCardMetadata(
   codes: readonly number[],
   identity: Identity | null,
   ttlMs = CACHE_TTL_MS,
+  request?: { signal?: AbortSignal; timeoutMs?: number },
 ): Promise<CardInfo[]> {
   const unique = [...new Set(codes)].filter((code) => Number.isSafeInteger(code) && code > 0);
   if (unique.length === 0) return [];
@@ -58,7 +59,7 @@ export async function fetchCardMetadata(
 
   for (let i = 0; i < missing.length; i += CHUNK_SIZE) {
     const chunk = missing.slice(i, i + CHUNK_SIZE);
-    const payload = await api<unknown>(`${endpoint}?codes=${chunk.join(',')}`, { identity });
+    const payload = await api<unknown>(`${endpoint}?codes=${chunk.join(',')}`, { identity, ...request });
     if (!Array.isArray(payload)) throw new Error('INVALID_CARD_RESPONSE');
     const expiresAt = Date.now() + ttlMs;
     for (const card of payload) {

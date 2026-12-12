@@ -1,0 +1,23 @@
+.content { width: min(var(--content), 60rem); margin-inline: auto; }
+.tools { display: grid; gap: 1rem; margin-top: 2rem; }
+.tool {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: clamp(.75rem, 2vw, 1.4rem);
+  color: var(--accent);
+  border: 1px solid var(--line);
+  border-radius: 1rem;
+  background: var(--surface);
+  padding: clamp(1rem, 3vw, 1.75rem);
+}
+.tool:hover { border-color: #439fee; background: #122843; }
+.icon {
+  display: grid;
+  place-items: center;
+  width: clamp(2.8rem, 6vw, 3.75rem);
+  aspect-ratio: 1;
+  border-radius: .85rem;
+  background: #1b4274;
+}
+.tool h2 { font-weight: 700; font-size: 1.2rem; margin-bottom: .25rem; color: white; }

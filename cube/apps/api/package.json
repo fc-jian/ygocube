@@ -6,6 +6,7 @@
     "dev": "nest start --watch",
     "build": "nest build",
     "start": "node dist/main.js",
+    "bench:draft": "node --expose-gc scripts/benchmark-draft.cjs",
     "test": "jest --runInBand"
   },
   "dependencies": {

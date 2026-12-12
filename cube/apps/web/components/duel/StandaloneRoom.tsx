@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
-import { api } from "@/lib/api";
+import { api, readableDuelMessage } from "@/lib/api";
 import { DuelClient } from "./DuelClient";
 import { LocalPicsSetting } from "@/components/IdentityWidget";
 import "./standalone.css";
@@ -123,7 +123,7 @@ export function StandaloneRoom({ room }: { room: string }) {
             </p>
           )}
         </details>
-        {error && error !== "MATCH_NOT_FOUND" && <p role="alert">{error}</p>}
+        {error && error !== "MATCH_NOT_FOUND" && <p role="alert">{readableDuelMessage(error)}</p>}
         {!session && (
           <section className="standalone-panel">
             <h1>房间</h1>

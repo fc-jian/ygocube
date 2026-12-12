@@ -63,6 +63,16 @@ describe('HTTP authorization follows matched route metadata', () => {
     await response.arrayBuffer();
     return response.status;
   }
+  it('serves public metadata without inventing an update date for synthetic cards', async () => {
+    const response = await fetch(base + '/meta');
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      srvpro: { host: config.srvpro.host, gamePort: config.srvpro.gamePort },
+      webDuel: { enabled: config.webDuel.enabled },
+      cardPoolUpdatedAt: null,
+      cardPoolVersion: null,
+    });
+  });
   it('returns only the authenticated participant’s hands and deck checks through the player routes', async () => {
     const game = tournaments.create({ name: 'personal review', maxPlayers: 2, cardPool: TEST_POOL }, 'owner').tid;
     const headers = (pid: string, token: string) => ({ 'x-tournament-id': String(game), 'x-player-id': pid, 'x-token': token });

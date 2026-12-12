@@ -53,7 +53,9 @@ describe('Edison Cube E3', () => {
     expect(pool.codes).toHaveLength(635);
     expect(new Set(pool.codes).size).toBe(2);
     expect(sum(pool.codes, 10001)).toBe(553);
-    expect(pools.list().find((p) => p.id === pool.id)?.count).toBe(635);
+    expect(pools.list().find((p) => p.id === pool.id)).toMatchObject({
+      count: 635, composition: { main: 553, extra: 82, unavailable: 0 },
+    });
     pools.addCandidates(poolName, [10002, 10002]);
     const saved = pools.update(pool.id, [10002, 10002, 10000]);
     expect(saved.candidateRemovedCodes).toEqual([10002]);

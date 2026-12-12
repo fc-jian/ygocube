@@ -4,7 +4,7 @@ import type { DeckIssue, MatchStartPreview } from '@ygocube/shared';
 import { ConfirmModal } from './ConfirmModal';
 import { workflowText } from './tournament-workflow-text';
 
-const text = workflowText.zh;
+const text = workflowText;
 function issueLabel(issue: DeckIssue) {
   const zone = text.zones[issue.zone];
   if ('limit' in issue) return issue.reason === 'too-few'

@@ -1,9 +1,9 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import { EDISON_E3_MAX_PLAYERS, EDISON_E3_ROUNDS, type AdminDraftHistory, type AdminDraftSummary, type ConflictingMatchTable, type PoolDraftFormat } from '@ygocube/shared';
+import { recommendedPacks, EDISON_E3_MAX_PLAYERS, EDISON_E3_ROUNDS, type AdminDraftHistory, type AdminDraftSummary, type ConflictingMatchTable, type PoolDraftFormat } from '@ygocube/shared';
 import { conflictingMatchRows } from '../matches/table-conflicts';
 import { getDb } from '../db';
 import { config, defaults } from '../config';
-import { draftPlayers, logEvent, loadState, persistMeta, getConfig, snapshotNow, TournamentState, withEventTransaction } from '../events/events.service';
+import { draftPlayers, logEvent, loadState, persistMeta, getConfig, getDraftConfig, snapshotNow, TournamentState, withEventTransaction } from '../events/events.service';
 import crypto from 'crypto';
 import { sha256 } from '../auth/auth.guard';
 import { normalizePoolName, PoolsService } from '../pools/pools.service';
@@ -120,13 +120,9 @@ export class TournamentsService {
     const effectivePackSize = input.packSize
       ?? (input.packSizeMultiple === undefined ? defaults.packSize : input.maxPlayers * (input.packSizeMultiple ?? defaults.packSizeMultiple));
     const poolCount = pool.codes.length;
-    const targetPackCount = Math.max(1, input.maxPlayers * 4);
-    const availablePackCount = Math.max(1, Math.floor(poolCount / Math.max(1, effectivePackSize)));
-    let defaultPackCount = Math.min(targetPackCount, availablePackCount);
-    if (input.evenPackCount !== false && defaultPackCount >= input.maxPlayers) {
-      defaultPackCount -= defaultPackCount % input.maxPlayers;
-    }
-    defaultPackCount = Math.max(1, defaultPackCount);
+    const { full: availablePackCount, recommended: defaultPackCount } = recommendedPacks(
+      poolCount, input.maxPlayers, effectivePackSize, input.evenPackCount !== false,
+    );
     const recommended = recommendedMatchFormat(input.maxPlayers);
     const match = {
       matchFormat: input.matchFormat ?? recommended.matchFormat,
@@ -202,7 +198,7 @@ export class TournamentsService {
     return {
       id: state.id,
       name: state.name,
-      config: getConfig(state),
+      config: getDraftConfig(state),
       status: state.status,
       round: state.round,
       players: state.players.map((p) => ({ playerId: p.playerId, displayName: p.displayName, seat: p.seat, eliminated: p.eliminated, withdrawn: p.withdrawn === true, ready: p.ready === true })),
@@ -567,7 +563,7 @@ export class TournamentsService {
   stateForPlayer(tid: number, playerId: string, state = loadState(tid)) {
     // 未加入比赛的玩家 URL 应失效（前端据此跳回报名页）
     if (!state.players.some((pl) => pl.playerId === playerId)) throw new Error('PLAYER_NOT_FOUND');
-    const cfg = getConfig(state);
+    const cfg = getDraftConfig(state);
     const picks = state.picks.filter((p) => p.playerId === playerId);
     const orderedPlayers = state.players.slice().sort((a, b) => a.seat - b.seat);
     const passing = Object.keys(state.packQueues ?? {}).length > 0;
@@ -662,6 +658,7 @@ export class TournamentsService {
       frozen: state.frozen,
       config: cfg,
       players: orderedPlayers.map((p) => ({ playerId: p.playerId, displayName: p.displayName, seat: p.seat, eliminated: p.eliminated, withdrawn: p.withdrawn === true, ready: p.ready === true })),
+      serverNow: Date.now(),
       pickedCards: picks.map((p) => p.card),
       cardsRemainingToDraft: seats.some(p => p.playerId === playerId) ? Math.max(0, targetCards - picks.length) : 0,
       cardsRemainingExact: fullFairRounds,
@@ -787,7 +784,7 @@ export class TournamentsService {
   }
 
   private adminOverview(tid: number, state: TournamentState) {
-    const cfg = getConfig(state);
+    const cfg = getDraftConfig(state);
     const row = getDb().prepare('SELECT auth_required FROM tournaments WHERE id=?').get(tid) as { auth_required: number } | undefined;
     const startConfirmation = state.draftStartConfirmation;
     const draftStartConfirmation = startConfirmation

@@ -14,17 +14,17 @@
   border: 1px solid #8c784d;
   border-radius: .5rem;
   color: #f9dfa1;
-  background: #28382c;
+  background: #193553;
   font: 750 1.1rem/1.25 ui-monospace, monospace;
 }
-.dg-toolbar { flex-wrap: wrap; font-size: .8rem; color: #d8e6dc; }
+.dg-toolbar { flex-wrap: wrap; font-size: .8rem; color: #d8e6fa; }
 .dg-color input {
   width: 2.15rem;
   height: 2.15rem;
   padding: .15rem;
-  border: 1px solid #4c6b5d;
+  border: 1px solid #415e83;
   border-radius: .4rem;
-  background: #0a1914;
+  background: #081628;
   cursor: pointer;
 }
 .dg-width select { width: auto; padding: .45rem; }
@@ -48,7 +48,7 @@
   z-index: 5;
   padding: .45rem .65rem;
   border-radius: .55rem;
-  background: #11271e;
+  background: #10233c;
 }
 .dg-relay-work .guess-card-results { max-height: 14rem; }
 .dg-relay-story { display: grid; gap: .75rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); }

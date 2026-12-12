@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react';
 import { readableApiError } from '@/lib/api';
 import { workflowText } from './tournament-workflow-text';
 
-const text = workflowText.zh;
+const text = workflowText;
 type FetchAdmin = (path: string, method?: string, body?: unknown, signal?: AbortSignal) => Promise<unknown>;
 type HistoryProps = { tid: number; revision: number; fetchAdmin: FetchAdmin };
 type EventRow = { seq: number; createdAt: string; summary: string; detail: string; actor?: string };
@@ -79,7 +79,7 @@ function EventTimeline({ tid, revision, fetchAdmin, revert }: HistoryProps & { r
       {!data.length && <p className="py-2 text-center text-slate-500">{text.noEvents}</p>}
     </div>
     {detail && <pre className="mt-2 max-h-36 overflow-auto whitespace-pre-wrap rounded bg-felt-deep/70 p-2">{detail.detail}</pre>}
-    <div className="mt-2 flex items-center gap-2"><span>{selectedEvent ? `seq ${selectedEvent.seq}` : text.noSelection}</span>
+    <div className="mt-2 flex items-center gap-2"><span>{selectedEvent ? `事件序号 ${selectedEvent.seq}` : text.noSelection}</span>
       <button type="button" disabled={!ready || !selectedEvent} onClick={() => ready && selectedEvent && revert(selectedEvent.seq)}
         className="rounded bg-gold px-2 py-1 font-semibold text-felt-deep disabled:opacity-40">{text.revertHere}</button>
     </div>

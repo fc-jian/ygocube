@@ -12,6 +12,16 @@ export type MatchFormat = 'round_robin' | 'swiss' | 'double_elimination';
 export type MatchStage = 'round_robin' | 'swiss' | 'playoff' | 'winners' | 'losers' | 'grand_final';
 /** Membership of a card in a public pool and its append-only candidate pool. */
 export type PoolMembershipStatus = 'not_in_pool' | 'in_pool' | 'in_candidate';
+
+export interface PublicMeta {
+  srvpro: { host: string; gamePort: number };
+  webDuel?: { enabled: boolean };
+  /** Latest source CDB modification in the loaded catalogue, UTC. Older servers omit it. */
+  cardPoolUpdatedAt?: string | null;
+  /** Short content digest of the ordered source databases. */
+  cardPoolVersion?: string | null;
+}
+
 // Search status is player-relative during draft; deckbuilding switches to the
 // global truth and may mark a card picked by another player explicitly.
 export type CardVisibilityStatus = 'not_in_pool' | 'dropped' | 'picked' | 'other_picked' | 'seen' | 'unknown';
@@ -374,18 +384,12 @@ export interface PublicPoolPreview {
   cardRevision?: string;
 }
 export { DraftCopyAllowance, type DraftCopyKeys } from './draft-copies';
-export const EDISON_E3_MAX_PLAYERS = 9;
-
-export const EDISON_E3_ROUNDS = [
-  { main: 20, extra: 0, direction: 'clockwise' },
-  { main: 20, extra: 15, direction: 'counterclockwise' },
-  { main: 20, extra: 0, direction: 'clockwise' },
-] as const;
+export * from './draft-plan';
 
 export interface TournamentConfig {
   maxPlayers: number;
   mode: 'single' | 'match'; // BO1 / BO3 with side
-  packSize?: number; // cards per pack (any positive integer, default 24)
+  packSize?: number; // fixed size (default 24), or the current effective size in views of legacy tournaments
   packSizeMultiple: number; // legacy: pack size = players * multiple (used when packSize absent)
   packCount?: number; // explicit total pack count; <= floor(pool/packSize) = fixed count, rest discarded; > that = use ALL pool cards (count = ceil(pool/packSize), last pack may be partial); new create defaults target 4×players, reduced when the pool is smaller
   packStrategy?: 'stratify' | 'random' | 'main_then_extra'; // discarded subset is always main/extra proportional before this layout strategy

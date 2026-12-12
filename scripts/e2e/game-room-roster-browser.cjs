@@ -23,6 +23,7 @@ async function verify(browser, origin, game, mode) {
       page.setDefaultTimeout(12_000);
       page.on('pageerror', error => errors.push(error.message));
     }
+    await host.addInitScript(() => localStorage.setItem('yc_guess_language', 'en'));
     await host.goto(origin + '/games/' + game);
     await host.getByLabel('房间名称').fill('Roster ' + (mode || game));
     await host.getByLabel('玩家 ID').fill('Host');
@@ -92,15 +93,15 @@ async function verify(browser, origin, game, mode) {
     await button(guest, '将房主移交给 Host').click();
     await button(guest.getByRole('dialog'), '移交房主').click();
     await transfer.waitFor();
-    await button(host, 'EN').click();
-    await button(host, 'Remove Guest').click();
-    await button(host.getByRole('dialog', { name: 'Remove Guest', exact: true }), 'Cancel').click();
-    await button(host, 'Start game').click();
-    await button(host, 'Start game').waitFor({ state: 'hidden' });
-    assert.equal(await button(host, 'Remove Guest').count(), 0);
+    assert.equal(await button(host, 'EN').count(), 0);
+    await button(host, '移除 Guest').click();
+    await button(host.getByRole('dialog', { name: '移除 Guest', exact: true }), '取消').click();
+    await button(host, '开始游戏').click();
+    await button(host, '开始游戏').waitFor({ state: 'hidden' });
+    assert.equal(await button(host, '移除 Guest').count(), 0);
     const roomUrl = host.url();
     await host.goto(origin + '/games/' + game);
-    const recent = host.getByRole('region', { name: 'Recently joined rooms' }).getByRole('link', { name: /Return to my room/ });
+    const recent = host.getByRole('region', { name: '最近加入的房间' }).getByRole('link', { name: /返回我的房间/ });
     assert.equal(await recent.getAttribute('href'), new URL(roomUrl).pathname);
     await recent.click();
     await host.getByRole('heading', { name: 'Roster ' + (mode || game), exact: true }).waitFor();

@@ -30,9 +30,11 @@ test('SSE framing survives every chunk boundary, UTF-8, CRLF/CR/LF and multiline
 
 function harness({ identity = { tid: '1', pid: 'A', token: 'a-token' }, status = 200 } = {}) {
   const cleanups = [], requests = [], events = [], timers = [], connected = [], cookies = [];
-  let logout;
+  const window = new EventTarget(), document = new EventTarget(), navigator = { onLine: true };
+  const offline = [];
+  let logout, states = 0;
   const react = {
-    useState: () => [false, value => connected.push(value)], useRef: value => ({ current: value }),
+    useState: () => { const log = states++ ? offline : connected; return [false, value => log.push(value)]; }, useRef: value => ({ current: value }),
     useCallback: f => f, useEffect: f => { const cleanup = f(); if (cleanup) cleanups.push(cleanup); },
   };
   const api = {
@@ -50,12 +52,16 @@ function harness({ identity = { tid: '1', pid: 'A', token: 'a-token' }, status =
     return new Response(body, { status, headers: { 'content-type': 'text/event-stream' } });
   };
   const hooks = load('sse', { react, './api': api, './eventStream': eventStream }, {
-    fetch, AbortController, console,
+    fetch, AbortController, console, window, navigator, document,
     setTimeout: (f, delay) => { const timer = { f, delay }; timers.push(timer); return timer; },
     clearTimeout: timer => { timer.cancelled = true; },
   });
   hooks.useTournamentStream('1', identity, (event, data) => events.push([event, data]));
-  return { requests, events, timers, connected, cookies, logout: () => logout(), cleanup: () => cleanups.forEach(f => f()) };
+  const pending = () => timers.find(t => !t.cancelled && !t.ran);
+  const fire = () => { const timer = pending(); timer.ran = true; timer.f(); };
+  return { requests, events, pending, fire, window, document, navigator, offline, connected, cookies,
+    logout: () => logout(), cleanup: () => cleanups.forEach(f => f()) };
+
 }
 
 test('a dropped stream reconnects with current-page headers and immediately recovers state', async () => {
@@ -68,19 +74,22 @@ test('a dropped stream reconnects with current-page headers and immediately reco
   await turn();
   assert.equal(h.events[1][0], 'phase'); assert.equal(h.events[1][1].status, 'deckbuilding'); assert.equal(h.events.length, 2);
   h.requests[0].controller.close(); await turn();
-  assert.equal(h.timers[0].delay, 1000);
-  h.timers[0].f(); await turn();
+  assert.equal(h.pending().delay, 1000);
+  h.fire(); await turn();
   assert.deepEqual(h.events.map(e => e[0]), ['reconnect', 'phase', 'reconnect']);
   h.cleanup(); await turn();
-  assert.equal(h.requests[1].options.signal.aborted, true); assert.equal(h.timers.length, 1);
+  assert.equal(h.requests[1].options.signal.aborted, true); assert.equal(h.pending(), undefined);
 });
 
 test('HTTP 401 triggers identity recovery and bounded backoff; cleanup stops future attempts', async () => {
   const h = harness({ status: 401 }); await turn();
   assert.deepEqual(h.events, [['auth-required', null]]); assert.equal(h.connected.includes(true), false);
-  for (let i = 0; i < 4; i++) { h.timers[i].f(); await turn(); }
-  assert.deepEqual(h.timers.map(t => t.delay), [1000, 2000, 4000, 5000, 5000]);
-  h.cleanup(); assert.equal(h.timers.at(-1).cancelled, true);
+  for (const delay of [1000, 2000, 4000, 5000]) {
+    assert.equal(h.pending().delay, delay);
+    h.fire(); await turn();
+  }
+  assert.equal(h.pending().delay, 5000);
+  h.cleanup(); assert.equal(h.pending(), undefined);
 });
 
 test('no-token sessions and different players use their own headers, and logout aborts the stream', async () => {
@@ -90,6 +99,31 @@ test('no-token sessions and different players use their own headers, and logout 
   assert.equal(b.requests[0].options.headers['X-Player-Id'], 'B%20B'); assert.equal(b.requests[0].options.headers['X-Token'], 'b-token');
   assert.deepEqual(a.cookies[0], ['1', 'A', '']);
   a.logout(); await turn();
-  assert.equal(a.requests[0].options.signal.aborted, true); assert.equal(b.requests[0].options.signal.aborted, false); assert.equal(a.timers.length, 0);
+  assert.equal(a.requests[0].options.signal.aborted, true); assert.equal(b.requests[0].options.signal.aborted, false); assert.equal(a.pending(), undefined);
   a.cleanup(); b.cleanup();
+});
+
+test('offline cancels the old connection and restoring a tab resyncs without another stream', async () => {
+  const h = harness(); await turn();
+  h.navigator.onLine = false;
+  h.window.dispatchEvent(new Event('offline')); await turn();
+  assert.equal(h.offline.at(-1), true);
+  assert.equal(h.requests[0].options.signal.aborted, true);
+  assert.equal(h.pending(), undefined);
+  h.navigator.onLine = true;
+  h.window.dispatchEvent(new Event('online')); await turn();
+  assert.equal(h.requests.length, 2);
+  assert.equal(h.offline.at(-1), false);
+  const before = h.events.length;
+  h.document.hidden = true;
+  h.document.dispatchEvent(new Event('visibilitychange'));
+  assert.equal(h.events.length, before);
+  h.document.hidden = false;
+  h.document.dispatchEvent(new Event('visibilitychange'));
+  h.window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }));
+  assert.equal(h.events.length, before + 2);
+  assert.equal(h.requests.length, 2);
+  h.cleanup();
+  h.window.dispatchEvent(new Event('online')); await turn();
+  assert.equal(h.requests.length, 2);
 });

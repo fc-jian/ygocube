@@ -4,19 +4,18 @@ import type { DuelState } from "@ygocube/duel-protocol";
 import type { CardInfo } from "@/lib/types";
 import { CardImage } from "@/components/CardImage";
 import { isExtraType } from "./deck-edit";
-import { duelText, type DuelLanguage } from "./duel-text";
+import { duelText } from "./duel-text";
 
 type Deck = DuelState["deck"];
 const areas = ["main", "extra", "side"] as const;
 
 export function SideDeckPanel({
-  deck, metadata, cardsFailed, lang, busy, connected, error, result,
+  deck, metadata, cardsFailed, busy, connected, error, result,
   onSubmit, onRetryCards,
 }: {
   deck: Deck;
   metadata: Record<number, CardInfo>;
   cardsFailed: boolean;
-  lang: DuelLanguage;
   busy: boolean;
   connected: boolean;
   error: string;
@@ -24,7 +23,7 @@ export function SideDeckPanel({
   onSubmit: (deck: Deck) => void;
   onRetryCards: () => void;
 }) {
-  const text = duelText[lang];
+  const text = duelText;
   const [changes, setChanges] = useState<Deck | null>(null);
   const draft = changes ?? deck;
   const isExtra = (code: number) => isExtraType(metadata[code]?.type ?? 0);

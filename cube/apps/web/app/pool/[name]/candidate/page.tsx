@@ -156,7 +156,7 @@ export default function CandidatePoolPage() {
       else if (result.alreadyCandidateCodes.includes(code)) setMessage(`编号 ${code} 已在候选池中`);
       else if (result.inPoolCodes.includes(code)) setMessage(`编号 ${code} 已在主卡池中，不能加入`);
       else if (result.missingCodes.includes(code)) setMessage(`找不到编号 ${code}`);
-      else if (result.filtered > 0) setMessage(`编号 ${code} 是 token 卡，不能加入`);
+      else if (result.filtered > 0) setMessage(`编号 ${code} 是衍生物卡，不能加入`);
       else setMessage('候选池没有变化');
       await search();
     } catch (e: any) {
@@ -261,7 +261,7 @@ export default function CandidatePoolPage() {
                     <span className={`rounded px-1.5 py-0.5 text-[0.625rem] ${status === 'in_pool' ? 'bg-emerald-950 text-emerald-300' : status === 'in_candidate' ? 'bg-cyan-950 text-cyan-300' : 'bg-slate-800 text-slate-400'}`}>
                       {statusLabel(status)}
                     </span>
-                    {isToken && <span className="text-[0.625rem] text-red-300">Token 卡不可加入</span>}
+                    {isToken && <span className="text-[0.625rem] text-red-300">衍生物卡不可加入</span>}
                     {canAdd && <button onClick={() => void addCandidate(card.code)} disabled={addingCode !== null} className="rounded bg-gold px-2 py-0.5 text-[0.625rem] font-semibold text-felt-deep hover:brightness-110 disabled:cursor-wait disabled:opacity-50">{addingCode === card.code ? '加入中…' : '加入'}</button>}
                   </li>
                 );

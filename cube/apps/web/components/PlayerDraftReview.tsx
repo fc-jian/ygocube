@@ -5,8 +5,8 @@ import type { DraftReview } from '@ygocube/shared';
 import { api, encodePathSegment, type Identity } from '@/lib/api';
 import { workflowText } from './tournament-workflow-text';
 
-export function PlayerDraftReview({ identity, locale = 'zh' }: { identity: Identity; locale?: keyof typeof workflowText }) {
-  const text = workflowText[locale];
+export function PlayerDraftReview({ identity }: { identity: Identity }) {
+  const text = workflowText;
   const [open, setOpen] = useState(false);
   const [data, setData] = useState<DraftReview | null>(null);
   const [failed, setFailed] = useState(false);

@@ -7,11 +7,11 @@ import { CardMeta } from './CardPreview';
 import { CardInfo } from '@/lib/types';
 import { isExtraDeckType, matchesCardQuery, PickSortMode, safeCardCodes, sortCardCodes, sortCardCodesByPick } from '@/lib/cardInfo';
 import { edisonText } from './EdisonDraftRules';
-import { useNowTick } from './TopBar';
 
 // 右侧牌堆区（dev_docs/06 §2）：他人回合显示卡背+数量，自己回合显示正面，
 // 背景为剩余秒数倒计时呼吸光效（每秒 tick 实时更新）。
-export function PackZone({ pack, cardMap, droppedCards, alternativeCode, alternativePartner, onAlternative, onPick, onPickPair, sortMode = 'default', onSortModeChange, poolId }: {
+export function PackZone({ now, pack, cardMap, droppedCards, alternativeCode, alternativePartner, onAlternative, onPick, onPickPair, sortMode = 'default', onSortModeChange, poolId }: {
+  now: number;
   pack: {
     cardsLeft: number;
     draftRound?: number;
@@ -29,7 +29,7 @@ export function PackZone({ pack, cardMap, droppedCards, alternativeCode, alterna
   alternativePartner?: number | null;
   onAlternative?: (code: number) => void | Promise<void>;
   onPickPair?: (main: number, extra: number) => Promise<void>;
-  onPick: (code: number) => void;
+  onPick: (code: number) => void | Promise<void>;
   sortMode?: PickSortMode;
   onSortModeChange?: (mode: PickSortMode) => void;
   poolId?: number;
@@ -46,7 +46,6 @@ export function PackZone({ pack, cardMap, droppedCards, alternativeCode, alterna
       : sortCardCodes(safeCardCodes(pack?.cards), cardMap, 'lv'),
     [cardMap, pack?.cards, poolId, sortMode],
   );
-  const now = useNowTick(true);
 
   // 初始弃置（公开）：按钮 + 可搜索的卡图-卡名列表弹窗（dev_docs/06 §2）
   const droppedList = safeCardCodes(droppedCards);
@@ -82,7 +81,7 @@ export function PackZone({ pack, cardMap, droppedCards, alternativeCode, alterna
   }
 
   const pendingCard = pending !== null ? cardMap[pending] : undefined;
-  const text = edisonText.zh;
+  const text = edisonText;
   const selected = [alternativeCode, alternativePartner].filter((code): code is number =>
     typeof code === 'number' && !!cardMap[code] && displayCards.includes(code));
   const main = selected.find((code) => !isExtraDeckType(cardMap[code].type));
@@ -225,7 +224,7 @@ export function PackZone({ pack, cardMap, droppedCards, alternativeCode, alterna
         title="选择这张卡？"
         onCancel={() => setPending(null)}
         onConfirm={() => {
-          if (pending !== null) onPick(pending);
+          if (pending !== null) void submit(() => onPick(pending));
           setPending(null);
         }}
       >

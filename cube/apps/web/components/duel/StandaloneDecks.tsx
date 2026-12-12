@@ -2,7 +2,7 @@
 import { importYdk } from "./import-ydk";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { api } from "@/lib/api";
+import { api, readableDuelMessage } from "@/lib/api";
 import { CardImage } from "@/components/CardImage";
 import { CardSearchFields, cardSearchFiltersValid, cardSearchQuery, hasCardSearchFilters } from "@/components/CardSearchFields";
 import {
@@ -47,13 +47,15 @@ export function StandaloneDecks() {
     [notice, setNotice] = useState("");
   const [searching, setSearching] = useState(false);
   const [lists, setLists] = useState<Banlist[]>([]);
+  const [listsLoaded, setListsLoaded] = useState(false);
   const [listId, setListId] = useState(-1);
   const visibleLists = useMemo(() => banlistChoices(lists, listId), [lists, listId]);
   useEffect(() => {
     let active = true;
     api<{ lists: Banlist[] }>("/public/duel/options", { identity: null }).then(r => {
       if (active) { setLists(r.lists); setListId(latestOcg(r.lists)); }
-    }).catch(e => active && setNotice(e.message));
+    }).catch(e => active && setNotice(e.message))
+      .finally(() => { if (active) setListsLoaded(true); });
     return () => { active = false; };
   }, []);
   const badge = (card: { code: number; alias?: number }) => {
@@ -151,13 +153,13 @@ export function StandaloneDecks() {
     if (saving.current) return;
     saving.current = true;
     const snapshot = deck;
-    setNotice('保存中… / Saving…');
+    setNotice('保存中…');
     try {
       const savedId = await saveDeck(snapshot, asNew ? undefined : id);
       const unchanged = latestDeck.current === snapshot;
       if (unchanged) { setId(savedId); setDirty(false); }
       setSaved(await readDecks());
-      setNotice(unchanged ? '已保存 / Saved' : '已保存先前版本，当前修改尚未保存 / Earlier version saved; current edits are unsaved');
+      setNotice(unchanged ? '已保存' : '已保存先前版本，当前修改尚未保存');
     } catch (e) {
       setNotice((e as Error).message);
     } finally {
@@ -287,7 +289,7 @@ export function StandaloneDecks() {
                 if (unchanged) { setDeck(d); setId(newId); setDirty(false); }
                 setSaved(await readDecks());
                 if (unchanged) setSelectedCard(null);
-                setNotice(unchanged ? "已导入并保存 / Imported and saved" : "已导入到卡组列表，当前编辑已保留 / Imported; current edits kept");
+                setNotice(unchanged ? "已导入并保存" : "已导入到卡组列表，当前编辑已保留");
               } catch (e) {
                 setNotice((e as Error).message);
               } finally {
@@ -359,7 +361,7 @@ export function StandaloneDecks() {
         </button>
       <label className="deck-banlist">禁限卡表
         <select aria-label="禁限卡表" value={listId} onChange={e => setListId(Number(e.target.value))} disabled={!lists.length}>
-          {!lists.length && <option value={-1}>加载中…</option>}
+          {!lists.length && <option value={-1}>{listsLoaded ? "暂无可用卡表" : "加载中…"}</option>}
           {visibleLists.map(l => <option key={l.id} value={l.id}>{l.name}</option>)}
         </select>
       </label>
@@ -507,7 +509,7 @@ export function StandaloneDecks() {
         <section className="deck-search" aria-label="卡片搜索与结果">
           <input
             aria-label="搜索卡片"
-            placeholder={'卡名、效果、卡号，如 "RANK 4"'}
+            placeholder="卡名、效果或卡号"
             maxLength={100}
             value={search.query}
             onChange={(e) => setSearch({ ...search, query: e.target.value, page: 0 })}
@@ -612,7 +614,7 @@ export function StandaloneDecks() {
         </section>
       </div>
       <footer className="deck-editor-footer">
-        <span role="status">{notice || (dirty ? "有未保存修改" : "")}{notice && <button aria-label="关闭提示" onClick={() => setNotice("")}>×</button>}</span>
+        <span role="status">{readableDuelMessage(notice) || (dirty ? "有未保存修改" : "")}{notice && <button aria-label="关闭提示" onClick={() => setNotice("")}>×</button>}</span>
         <span>右键加卡／移除 · 双击放大 · 拖动排序</span>
       </footer>
       <dialog

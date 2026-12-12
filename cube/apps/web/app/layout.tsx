@@ -5,7 +5,7 @@ import { FontSizeController } from '@/components/FontSizeController';
 
 export const metadata: Metadata = {
   title: { default: 'YGO Cube', template: '%s · YGO Cube' },
-  description: 'Cube draft tournament system for YGOPro',
+  description: '与好友轮流选牌、构筑卡组，参加游戏王轮抽比赛。',
   applicationName: 'YGO Cube',
 };
 

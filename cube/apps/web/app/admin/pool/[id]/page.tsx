@@ -167,7 +167,7 @@ function PoolEditor({ id, adminToken }: { id: string; adminToken: string }) {
         ? `已保存，但 ${report.missingCodes.length} 个编号未找到`
         : (report.candidateRemovedCodes.length > 0
           ? `已保存，并从候选池移除 ${report.candidateRemovedCodes.length} 张重复卡`
-          : (report.filtered > 0 ? `已保存，自动过滤 ${report.filtered} 张 token 卡` : '已保存')));
+          : (report.filtered > 0 ? `已保存，自动过滤 ${report.filtered} 张衍生物卡` : '已保存')));
       setCandidateCount((count) => Math.max(0, count - report.candidateRemovedCodes.length));
       if (isNew) router.replace(`/admin/pool/${d.id}`);
     } catch (e: any) {
@@ -356,7 +356,7 @@ function PoolEditor({ id, adminToken }: { id: string; adminToken: string }) {
           <button onClick={() => setSaveReport(null)} className="float-right rounded px-1.5" aria-label="关闭保存报告">×</button>
           <b className="block">卡池保存报告</b>
           {saveReport.missingCodes.length > 0 && <p className="mt-1 break-all">未找到并跳过：<code>{saveReport.missingCodes.join(', ')}</code></p>}
-          {saveReport.filtered > 0 && <p className="mt-1">已过滤 {saveReport.filtered} 张 token 卡。</p>}
+          {saveReport.filtered > 0 && <p className="mt-1">已过滤 {saveReport.filtered} 张衍生物卡。</p>}
           {saveReport.candidateRemovedCodes.length > 0 && <p className="mt-1 break-all">因加入主卡池而从候选池移除：<code>{saveReport.candidateRemovedCodes.join(', ')}</code></p>}
         </div>
       )}

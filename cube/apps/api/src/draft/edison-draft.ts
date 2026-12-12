@@ -1,5 +1,6 @@
-import { EDISON_E3_MAX_PLAYERS, EDISON_E3_ROUNDS } from '@ygocube/shared';
-import { CardsService, isExtraDeckType, TYPE_TOKEN } from '../cards/cards.service';
+import { EDISON_E3_ROUNDS } from '@ygocube/shared';
+import type { CardsService } from '../cards/cards.service';
+import { checkedInventory } from './inventory';
 import type { PackState } from '../events/events.service';
 
 export function shuffle<T>(items: readonly T[]): T[] {
@@ -12,26 +13,9 @@ export function shuffle<T>(items: readonly T[]): T[] {
 }
 
 export function createEdisonPacks(codes: number[], players: number, cards: CardsService, dropPublic: boolean) {
-  if (players < 2 || players > EDISON_E3_MAX_PLAYERS) throw new Error('BAD_PAYLOAD');
-  const types = new Map(cards.getMany(codes).map((card) => [card.code, card.type]));
-  const main: number[] = [];
-  const extra: number[] = [];
-  for (const code of shuffle(codes)) {
-    const type = types.get(code);
-    if (type === undefined || (type & TYPE_TOKEN)) {
-      throw Object.assign(new Error('BAD_POOL_IMPORT'), { details: { code, message: `卡池中有无法轮抽的卡号 ${code}` } });
-    }
-    (isExtraDeckType(type) ? extra : main).push(code);
-  }
-  const mainNeeded = EDISON_E3_ROUNDS.reduce((sum, round) => sum + round.main, 0) * players;
-  const fullExtra = EDISON_E3_ROUNDS[1].extra;
-  const extraPerPack = players <= 5 ? fullExtra : Math.min(fullExtra, Math.floor(extra.length / players));
-  if (main.length < mainNeeded || extra.length < extraPerPack * players) {
-    throw Object.assign(new Error('INSUFFICIENT_PACK_RATIO'), { details: {
-      requiredMain: mainNeeded, availableMain: main.length, requiredExtra: extraPerPack * players, availableExtra: extra.length,
-      message: `Edison 三轮需要 ${mainNeeded} 张主卡、${extraPerPack * players} 张额外卡，卡池现有 ${main.length} 张主卡、${extra.length} 张额外卡`,
-    } });
-  }
+  const pool = checkedInventory(codes, cards, { players, draftFormat: 'edison_e3', packSize: EDISON_E3_ROUNDS[0].main });
+  const main = shuffle(pool.main), extra = shuffle(pool.extra);
+  const extraPerPack = pool.required.requiredExtra / players;
   const packs: PackState[] = [];
   let mainOffset = 0;
   let extraOffset = 0;

@@ -17,7 +17,7 @@ const base=process.argv[2] || 'http://127.0.0.1:3330';
   await page.goto(base+'/t/1/deck/P1');
   const lock=page.getByRole('button',{name:'锁定卡组',exact:true});await lock.click();
   await page.locator('[role="alert"]:not(#__next-route-announcer__)').waitFor();
-  await page.getByRole('button',{name:'关闭提示 / Dismiss',exact:true}).click();await page.locator('[role="alert"]:not(#__next-route-announcer__)').waitFor({state:'detached'});
+  await page.getByRole('button',{name:'关闭提示',exact:true}).click();await page.locator('[role="alert"]:not(#__next-route-announcer__)').waitFor({state:'detached'});
   await lock.click();await page.locator('[role="alert"]:not(#__next-route-announcer__)').waitFor();
   await page.locator('[role="alert"]:not(#__next-route-announcer__)').waitFor({state:'detached',timeout:10000});
   await lock.click();await page.locator('[role="alert"]:not(#__next-route-announcer__)').waitFor();failLock=false;await lock.click();
