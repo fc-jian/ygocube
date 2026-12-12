@@ -14,6 +14,18 @@ function errorCode(fn: () => unknown): string | null {
 describe('tournament card pool validation', () => {
   beforeEach(() => useTestDb());
 
+  it('shows the current size of legacy packs without persisting a fixed size', () => {
+    const tournaments = makeTournaments();
+    const { tid } = tournaments.create({ name: 'legacy', maxPlayers: 4, cardPool: TEST_POOL, packSizeMultiple: 3 }, 'test');
+    expect(tournaments.adminState(tid).config.packSize).toBe(12);
+    tournaments.join(tid, 'p1', 'P1');
+    tournaments.join(tid, 'p2', 'P2');
+    expect(tournaments.adminState(tid).config.packSize).toBe(6);
+    tournaments.setAuthRequired(tid, true, 'test');
+    tournaments.join(tid, 'p3', 'P3');
+    expect(tournaments.stateForPlayer(tid, 'p1').config.packSize).toBe(9);
+  });
+
   it('create rejects a missing cardPool', () => {
     const tournaments = makeTournaments();
     let thrown: any;

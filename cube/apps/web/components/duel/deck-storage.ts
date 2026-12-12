@@ -2,7 +2,7 @@ import type { BrowserDeck } from '@ygocube/shared';
 import { readDecks as legacyDecks, deleteDeck as deleteLegacyDeck, type SavedDeck } from './deck-cookie';
 export { ydk, parseYdk, type SavedDeck } from './deck-cookie';
 
-const STORAGE_ERROR = '卡组保存失败，请检查浏览器存储权限并导出备份 / Deck storage unavailable; export a backup';
+const STORAGE_ERROR = '卡组保存失败，请检查浏览器存储权限并导出备份';
 function open(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     if (typeof indexedDB === 'undefined') return reject(new Error(STORAGE_ERROR));
@@ -59,7 +59,7 @@ async function database<T>(work: (db: IDBDatabase) => Promise<T>): Promise<T> {
 function validate(deck: BrowserDeck, id: string): void {
   if (!/^[a-f0-9]{32}$/.test(id) || typeof deck.name !== 'string' || deck.name.length > 100
     || [deck.main, deck.extra, deck.side].some(zone => !Array.isArray(zone) || zone.length > 200 || zone.some(code => !Number.isInteger(code) || code <= 0 || code > 0xffffffff))
-    || deck.main.length + deck.extra.length + deck.side.length > 500) throw new Error('卡组格式或数量无效 / Invalid deck');
+    || deck.main.length + deck.extra.length + deck.side.length > 500) throw new Error('卡组格式或数量无效');
 }
 export async function readDecks(): Promise<SavedDeck[]> {
   return database(db => transaction<SavedDeck[]>(db, ['decks'], 'readonly', (tx, done) => {

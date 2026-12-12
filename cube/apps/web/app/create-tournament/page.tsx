@@ -1,53 +1,55 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { api } from '@/lib/api';
-import { ConfirmModal } from '@/components/ConfirmModal';
+import { api, apiErrorCode } from '@/lib/api';
+import { CopyButton, Icon, Portal, PortalDialog } from '@/components/portal/Portal';
+import ui from '@/components/portal/portal.module.css';
+import { packPreview } from '@/lib/packPreview';
+import { portalText as text } from '@/components/portal/text';
+import { setupText as t } from './setup-text';
+import styles from './setup.module.css';
+import { DraftCheck } from '@/components/DraftCheck';
 import { EdisonDraftRules } from '@/components/EdisonDraftRules';
-import { EDISON_E3_MAX_PLAYERS, type PoolDraftFormat } from '@ygocube/shared';
+import { draftRequirements, extraForPack, type PoolComposition, EDISON_E3_MAX_PLAYERS, EDISON_E3_ROUNDS, type MatchFormat, type PoolDraftFormat } from '@ygocube/shared';
 
 interface PoolInfo {
   id: number;
   name: string;
   count: number;
+  composition?: PoolComposition;
   draftFormat?: PoolDraftFormat;
   isDefault?: boolean;
   url?: string | null;
 }
 
-type MatchFormat = 'round_robin' | 'swiss' | 'double_elimination';
 const recommendFormat = (n: number): { matchFormat: MatchFormat; swissRoundCount: number; playoffSize: number } =>
   n <= 2 ? { matchFormat: 'round_robin', swissRoundCount: 1, playoffSize: 0 }
     : n <= 8 ? { matchFormat: 'swiss', swissRoundCount: 3, playoffSize: 0 }
       : n <= 16 ? { matchFormat: 'swiss', swissRoundCount: 4, playoffSize: 4 }
         : { matchFormat: 'swiss', swissRoundCount: Math.ceil(Math.log2(n)) + 1, playoffSize: 8 };
 
-function readableCreateError(error: any): string {
-  const details = error?.details;
-  if (details && typeof details === 'object' && typeof details.message === 'string') return details.message;
-  const messages: Record<string, string> = {
-    AUTH_REQUIRED: '请输入权限用户名和创建 token（超级管理员可只填写超级 token）',
-    BAD_PAYLOAD: '请检查比赛名称、人数、牌堆和卡组限制等字段',
-    BAD_EXTRA_RATIO: '额外卡比例必须是 0–100 的整数',
-    BAD_POOL_NAME: '卡池名称格式不合法',
-    POOL_NOT_FOUND: '所选卡池不存在或已被删除，请重新选择',
-    PACKCOUNT_NOT_MULTIPLE: '牌堆总数必须是人数的整数倍',
-    FORMAT_PLAYER_COUNT: '淘汰赛人数不能超过比赛人数',
-    BAD_SWISS_ROUNDS: '瑞士轮数不合法',
-    BAD_PLAYOFF_SIZE: '淘汰赛人数必须是 0 或 2 的幂',
-  };
-  return messages[error?.code] ?? messages[error?.message] ?? '创建比赛失败，请检查表单后重试';
+function NumberField({ label, value, onChange, min, max, disabled }: {
+  label: string; value: number; onChange: (n: number) => void; min: number; max: number; disabled?: boolean;
+}) {
+  return (
+    <label className={ui.field}>
+      {label}
+      <input type="number" required value={Number.isFinite(value) ? value : ''} min={min} max={max}
+        disabled={disabled} onChange={event => onChange(event.target.valueAsNumber)} />
+    </label>
+  );
 }
 
 export default function CreateTournamentPage() {
   const [name, setName] = useState('');
   const [maxPlayers, setMaxPlayers] = useState(4);
   const [packSize, setPackSize] = useState(24);
-  const [packCount, setPackCount] = useState<number | ''>(16);
-  const [packCountTouched, setPackCountTouched] = useState(false);
+  const [requestedPacks, setRequestedPacks] = useState<number | ''>();
   const [dropPublic, setDropPublic] = useState(false);
   const [mode, setMode] = useState<'single' | 'match'>('match');
   const [pools, setPools] = useState<PoolInfo[]>([]);
+  const [poolStatus, setPoolStatus] = useState<'loading' | 'ready' | 'failed'>('loading');
+  const [busy, setBusy] = useState(false);
   const [cardPool, setCardPool] = useState('');
   const [mainMin, setMainMin] = useState(40);
   const [mainMax, setMainMax] = useState(60);
@@ -83,54 +85,46 @@ export default function CreateTournamentPage() {
   };
 
   useEffect(() => {
-    api<PoolInfo[]>('/pools', { identity: null })
-      .then((p) => {
+    if (poolStatus !== 'loading') return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    api<PoolInfo[]>('/pools', { identity: null, signal })
+      .then(p => {
+        if (signal.aborted) return;
         setPools(p);
-        if (p.length) setCardPool((cur) => cur || p.find((pool) => pool.isDefault)?.name || p[0].name);
+        setCardPool(current => current
+          ? p.some(pool => pool.name === current) ? current : ''
+          : p.find(pool => pool.isDefault)?.name ?? p[0]?.name ?? '');
+        setPoolStatus('ready');
       })
-      .catch(() => setPools([]));
-  }, []);
+      .catch(() => { if (!signal.aborted) setPoolStatus('failed'); });
+    return () => controller.abort();
+  }, [poolStatus]);
 
-  // 默认牌堆总数为四轮（4 × 玩家数）；卡池不足时按可用完整牌堆减少轮数。
-  // 用户手动编辑后保留其值，超过卡池上限时沿用后端的 use-all/取整规则。
-  const selectedPool = pools.find((p) => p.name === cardPool);
+  const selectedPool = pools.find(p => p.name === cardPool);
   const edison = selectedPool?.draftFormat === 'edison_e3';
-  const poolCount = selectedPool?.count ?? 0;
-  const rawMaxPacks = Math.max(1, Math.floor(poolCount / Math.max(1, packSize)));
-  const roundedMax = rawMaxPacks - (rawMaxPacks % maxPlayers);
-  const maxPacks = evenPackCount ? (roundedMax >= maxPlayers ? roundedMax : rawMaxPacks) : rawMaxPacks;
-  const targetPackCount = Math.max(1, maxPlayers * 4);
-  const availableDefaultPacks = poolCount > 0 ? Math.max(1, Math.floor(poolCount / Math.max(1, packSize))) : targetPackCount;
-  const defaultPackCountRaw = Math.min(targetPackCount, availableDefaultPacks);
-  const defaultPackCount = evenPackCount && defaultPackCountRaw >= maxPlayers
-    ? Math.max(maxPlayers, defaultPackCountRaw - (defaultPackCountRaw % maxPlayers))
-    : defaultPackCountRaw;
-  useEffect(() => {
-    if (!packCountTouched) setPackCount(defaultPackCount);
-  }, [defaultPackCount, packCountTouched]);
-  const overLimit = packCount !== '' && Number(packCount) > rawMaxPacks;
-  // 超过整除上限时与后端一致：先用尽卡池（ceil），evenPackCount 开再向下取整到人数倍数（>= 人数才取整）
-  const ceilPacks = Math.max(1, Math.ceil(poolCount / Math.max(1, packSize)));
-  const ceilRounded = ceilPacks - (ceilPacks % maxPlayers);
-  const overLimitEffective = evenPackCount && ceilRounded >= maxPlayers ? ceilRounded : ceilPacks;
-  const effectivePacks = packCount === '' ? defaultPackCount : overLimit ? overLimitEffective : Number(packCount);
-  const draftedCards = Math.min(poolCount, Math.max(0, effectivePacks * packSize));
-  const cardsPerPlayerLow = Math.floor(draftedCards / Math.max(1, maxPlayers));
-  const cardsPerPlayerHigh = Math.ceil(draftedCards / Math.max(1, maxPlayers));
-  const overLimitDrop = Math.max(0, poolCount - overLimitEffective * packSize);
-  const packCountInvalid = !edison && packCount !== '' && evenPackCount && Number(packCount) % maxPlayers !== 0;
-  const extraRatioInvalid = !edison && extraRatioEnabled && (!Number.isInteger(extraRatioPercent) || extraRatioPercent < 0 || extraRatioPercent > 100);
-  const extraPerPack = extraRatioEnabled ? Math.round(packSize * extraRatioPercent / 100) : 0;
-  const mainPerPack = packSize - extraPerPack;
-  // passing 模式公平性只取决于牌堆总数是否为人数倍数；每堆张数可以任意。
-  const unfair = !edison && effectivePacks % maxPlayers !== 0;
+  const preview = !edison && selectedPool ? packPreview(selectedPool.count, maxPlayers, packSize, requestedPacks, evenPackCount) : null;
+  const packCount = preview?.count ?? '';
+  const extraPerPack = extraForPack(packSize, extraRatioPercent);
+  const check = selectedPool?.composition && Number.isInteger(maxPlayers) && maxPlayers >= 2 &&
+    (edison ? maxPlayers <= EDISON_E3_MAX_PLAYERS : preview && !preview.invalid &&
+      (!extraRatioEnabled || (Number.isInteger(extraRatioPercent) && extraRatioPercent >= 0 && extraRatioPercent <= 100)))
+    ? draftRequirements(selectedPool.composition, {
+        players: maxPlayers, draftFormat: selectedPool.draftFormat, packSize,
+        packCount: preview?.effectiveCount, evenPackCount, extraRatioPercent: extraRatioEnabled ? extraRatioPercent : null,
+      })
+    : null;
+  const blocked = busy || poolStatus !== 'ready' || !cardPool || check?.ready === false;
+  const maxRounds = maxPlayers % 2 === 0 ? maxPlayers - 1 : maxPlayers;
+  const playoffOptions = [0, 2, 4, 8, 16, 32].filter(n => n <= maxPlayers);
+  const ruleError = preview?.invalid ? t.multiple(maxPlayers)
+    : mainMin > mainMax ? t.zoneError
+    : matchFormat === 'swiss' && playoffSize > maxPlayers ? t.playoffError : '';
 
-  const doCreate = async () => {
-    const validationError = validateForm();
-    if (validationError) {
-      setError(validationError);
-      return;
-    }
+  async function doCreate() {
+    if (blocked || ruleError) return;
+    setBusy(true);
+    setError('');
     try {
       const r = await api<{ tid: number; url: string; created_by: string }>('/tournaments', {
         method: 'POST',
@@ -143,308 +137,257 @@ export default function CreateTournamentPage() {
         createUsername: createUsername.trim() || undefined,
         createToken,
       });
-      setCreated({ tid: r.tid, url: r.url, createdBy: r.created_by });
-      setError('');
-    } catch (e: any) {
-      setError(readableCreateError(e));
+      setCreated({ tid: r.tid, url: new URL(r.url, location.origin).href, createdBy: r.created_by });
+      setCreateToken('');
+      window.scrollTo(0, 0);
+    } catch (e) {
+      const errors: Record<string, string> = {
+        AUTH_REQUIRED: t.authError, FORBIDDEN: t.authError, BAD_PAYLOAD: t.validation,
+        BAD_EXTRA_RATIO: t.ratioError, BAD_POOL_NAME: t.missingPool, POOL_NOT_FOUND: t.missingPool,
+        PACKCOUNT_NOT_MULTIPLE: t.multiple(maxPlayers), FORMAT_PLAYER_COUNT: t.playoffError,
+        BAD_SWISS_ROUNDS: t.swissRounds + ' (1–' + maxRounds + ')', BAD_PLAYOFF_SIZE: t.playoffError,
+      };
+      setError(errors[apiErrorCode(e)] ?? t.failure);
+    } finally {
+      setBusy(false);
     }
-  };
-
-  const validateForm = (): string | null => {
-    if (!name.trim()) return '请输入比赛名称';
-    if (!Number.isInteger(maxPlayers) || maxPlayers < 2 || maxPlayers > 32) return '人数必须是 2–32 的整数';
-    if (!cardPool.trim()) return '请选择卡池';
-    if (edison && maxPlayers > EDISON_E3_MAX_PLAYERS) return 'Edison 轮抽最多支持 9 人';
-    if (!edison && (!Number.isInteger(packSize) || packSize < 1 || packSize > 1000)) return '每堆卡数必须是 1–1000 的整数';
-    if (!edison && packCount !== '' && (!Number.isInteger(Number(packCount)) || Number(packCount) < 1 || Number(packCount) > 10_000)) return '牌堆总数必须是 1–10000 的整数';
-    if (packCountInvalid) return `牌堆总数必须是人数（${maxPlayers}）的整数倍`;
-    if (!Number.isInteger(mainMin) || mainMin < 0 || mainMin > 250) return '主卡组最小值必须是 0–250 的整数';
-    if (!Number.isInteger(mainMax) || mainMax < 1 || mainMax > 250) return '主卡组最大值必须是 1–250 的整数';
-    if (mainMin > mainMax) return '主卡组最小值不能大于最大值';
-    if (!Number.isInteger(extraMax) || extraMax < 0 || extraMax > 250) return '额外卡组上限必须是 0–250 的整数';
-    if (!Number.isInteger(sideMax) || sideMax < 0 || sideMax > 250) return '副卡组上限必须是 0–250 的整数';
-    if (!Number.isInteger(maxCopies) || maxCopies < 1 || maxCopies > 100) return '单卡上限必须是 1–100 的整数';
-    if (!Number.isInteger(timeLimit) || timeLimit < 1 || timeLimit > 999) return '回合限时必须是 1–999 秒的整数';
-    if (!Number.isInteger(pickSeconds) || pickSeconds < 1 || pickSeconds > 7 * 24 * 60 * 60) return '选牌限时必须是正整数';
-    if (limitDeckbuilding && (!Number.isInteger(deckbuildingSeconds) || deckbuildingSeconds < 1 || deckbuildingSeconds > 7 * 24 * 60 * 60)) return '构筑限时必须是正整数';
-    if (!Number.isInteger(reserveSeconds) || reserveSeconds < 0 || reserveSeconds > 7 * 24 * 60 * 60) return '保留时间必须是 0 或正整数';
-    if (extraRatioInvalid) return '额外卡比例必须是 0–100 的整数';
-    if (matchFormat === 'swiss') {
-      const maxRounds = maxPlayers % 2 === 0 ? maxPlayers - 1 : maxPlayers;
-      if (!Number.isInteger(swissRoundCount) || swissRoundCount < 1 || swissRoundCount > maxRounds) return `瑞士轮数必须是 1–${maxRounds} 的整数`;
-      if (!Number.isInteger(playoffSize) || playoffSize < 0 || playoffSize > maxPlayers || (playoffSize !== 0 && (playoffSize < 2 || (playoffSize & (playoffSize - 1)) !== 0))) return '淘汰赛人数必须是 0 或不超过人数的 2 的幂';
-    }
-    return null;
-  };
-
-  const create = () => {
-    const validationError = validateForm();
-    if (validationError) {
-      setError(validationError);
-      return;
-    }
-    if (unfair) {
-      setConfirmFairness(true);
-      return;
-    }
-    void doCreate();
-  };
+  }
 
   return (
-    <main className="mx-auto max-w-3xl p-4 sm:p-8">
-      <a href="/" className="mb-5 inline-flex items-center gap-2 text-xs text-emerald-100/60 hover:text-gold">← 返回首页</a>
-      <p className="yc-kicker mb-1">Tournament setup</p>
-      <h1 className="yc-title mb-6 text-3xl font-bold">创建比赛</h1>
-      {created ? (
-        <div className="yc-panel space-y-3 p-6">
-          <p className="mb-2">比赛创建成功。</p>
-          <a href={created.url} className="block font-mono text-gold underline">
-            {created.url}
-          </a>
-          <p className="text-xs text-slate-400">创建者：<b className="text-gold">{created.createdBy}</b>。后续请在管理台使用相同的创建用户名和 token；权限仅限自己创建的比赛。</p>
-          <a href="/admin" className="inline-block rounded bg-felt-edge px-4 py-1.5 text-sm hover:brightness-110">
-            管理控制台
-          </a>
-        </div>
-      ) : (
-        <div className="yc-panel space-y-5 p-5 sm:p-7">
-          <input
-            className="w-full rounded bg-felt-deep px-3 py-2 outline-none ring-gold/50 focus:ring-2"
-            placeholder="比赛名称"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-          />
-          <div className="flex flex-wrap gap-4 text-sm">
-            <label className="flex items-center gap-2">
-              人数
-              <input
-                type="number"
-                min={2}
-                max={edison ? EDISON_E3_MAX_PLAYERS : 32}
-                className="w-16 rounded bg-felt-deep px-2 py-1"
-                value={maxPlayers}
-                onChange={(e) => {
-                  const n = Number(e.target.value);
-                  setMaxPlayers(n);
-                  if (!formatTouched) applyRecommendation(n);
-                }}
-              />
-            </label>
-            <label className="flex items-center gap-2">
-              模式
-              <select className="rounded bg-felt-deep px-2 py-1" value={mode} onChange={(e) => setMode(e.target.value as 'single' | 'match')}>
-                <option value="match">三局两胜（BO3）</option>
-                <option value="single">单局（BO1）</option>
-              </select>
-            </label>
-            <label className={edison ? 'hidden' : 'flex items-center gap-2'}>
-              每堆卡数
-              <input
-                type="number"
-                min={1}
-                max={60}
-                className="w-16 rounded bg-felt-deep px-2 py-1"
-                value={packSize}
-                onChange={(e) => setPackSize(Math.max(1, Number(e.target.value)))}
-              />
-              <span className="text-xs text-slate-400">每个完整轮次每位玩家获得 {packSize} 张</span>
-            </label>
-            <label className="flex items-center gap-2">
-              卡池
-              <select className="rounded bg-felt-deep px-2 py-1" value={cardPool} onChange={(e) => setCardPool(e.target.value)}>
-                {pools.map((p) => (
-                  <option key={p.name} value={p.name}>
-                    {p.name} ({p.count})
-                  </option>
-                ))}
-              </select>
-              {pools.length === 0 && <span className="text-xs text-red-300">暂无可用卡池，请先由管理员创建</span>}
-            </label>
-            {edison && <EdisonDraftRules />}
-          </div>
-          <section className="rounded-lg border border-gold/25 bg-felt-deep/45 p-4">
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-              <div><p className="yc-kicker">Match format</p><h2 className="font-semibold text-gold">赛制</h2></div>
-              <button type="button" className="rounded bg-felt-edge px-3 py-1 text-xs hover:brightness-110" onClick={() => { applyRecommendation(maxPlayers); setFormatTouched(false); }}>应用 {maxPlayers} 人推荐</button>
-            </div>
-            <div className="grid gap-2 sm:grid-cols-3">
-              {([
-                ['round_robin', '单循环', '每两名玩家交手一次'],
-                ['swiss', '瑞士轮', '自定义轮数及单败淘汰'],
-                ['double_elimination', '双败淘汰', '两败淘汰，单场总决赛'],
-              ] as const).map(([value, title, desc]) => (
-                <button key={value} type="button" onClick={() => { setMatchFormat(value); setFormatTouched(true); }} className={`rounded border p-3 text-left transition ${matchFormat === value ? 'border-gold bg-gold/10' : 'border-felt-edge hover:border-gold/40'}`}>
-                  <b className="block text-sm text-gold">{title}</b><span className="text-xs text-slate-400">{desc}</span>
-                </button>
-              ))}
-            </div>
-            {matchFormat === 'swiss' && <div className="mt-3 flex flex-wrap gap-4 text-sm">
-              <label className="flex items-center gap-2">瑞士轮数 <input type="number" min={1} max={64} className="w-16 rounded bg-felt px-2 py-1" value={swissRoundCount} onChange={(e) => { setSwissRoundCount(Math.max(1, Number(e.target.value))); setFormatTouched(true); }} /></label>
-              <label className="flex items-center gap-2">淘汰赛人数 <select className="rounded bg-felt px-2 py-1" value={playoffSize} onChange={(e) => { setPlayoffSize(Number(e.target.value)); setFormatTouched(true); }}>
-                {[0, 2, 4, 8, 16, 32, 64].filter((n) => n === 0 || n <= maxPlayers).map((n) => <option key={n} value={n}>{n === 0 ? '无淘汰赛' : `Top ${n}`}</option>)}
-              </select></label>
-            </div>}
-          </section>
-          <div className="flex flex-wrap gap-4 text-sm">
-            <label className="flex items-center gap-2">
-              主卡组
-              <input type="number" min={20} max={80} className="w-14 rounded bg-felt-deep px-2 py-1" value={mainMin} onChange={(e) => setMainMin(Number(e.target.value))} />
-              -
-              <input type="number" min={20} max={80} className="w-14 rounded bg-felt-deep px-2 py-1" value={mainMax} onChange={(e) => setMainMax(Number(e.target.value))} />
-            </label>
-            <label className="flex items-center gap-2">
-              额外上限
-              <input type="number" min={0} max={30} className="w-14 rounded bg-felt-deep px-2 py-1" value={extraMax} onChange={(e) => setExtraMax(Number(e.target.value))} />
-            </label>
-            <label className="flex items-center gap-2">
-              副卡组上限
-              <input type="number" min={0} max={30} className="w-14 rounded bg-felt-deep px-2 py-1" value={sideMax} onChange={(e) => setSideMax(Number(e.target.value))} />
-            </label>
-            <label className="flex items-center gap-2">
-              单卡上限
-              <input type="number" min={1} max={3} className="w-14 rounded bg-felt-deep px-2 py-1" disabled={edison} value={edison ? 3 : maxCopies} onChange={(e) => setMaxCopies(Math.min(3, Math.max(1, Number(e.target.value))))} />
-            </label>
-            <label className="flex items-center gap-2">
-              回合限时（秒）
-              <input type="number" min={60} max={999} className="w-16 rounded bg-felt-deep px-2 py-1" value={timeLimit} onChange={(e) => setTimeLimit(Math.min(999, Math.max(60, Number(e.target.value))))} />
-            </label>
-            <label className="flex items-center gap-2">
-              选牌限时（秒）
-              <input type="number" min={5} max={300} className="w-16 rounded bg-felt-deep px-2 py-1" value={pickSeconds} onChange={(e) => setPickSeconds(Number(e.target.value))} />
-            </label>
-            <label className="flex items-center gap-2">
-              <input type="checkbox" checked={limitDeckbuilding} onChange={(e) => setLimitDeckbuilding(e.target.checked)} />
-              限制构筑时间
-              {limitDeckbuilding ? (
-                <><input type="number" min={30} max={7200} className="w-20 rounded bg-felt-deep px-2 py-1" value={deckbuildingSeconds} onChange={(e) => setDeckbuildingSeconds(Number(e.target.value))} /> 秒</>
-              ) : <span className="text-xs text-slate-400">无限；由管理员手动进入对战</span>}
-            </label>
-            <label className="flex items-center gap-2">
-              保留时间（秒）
-              <input type="number" min={0} max={3600} className="w-16 rounded bg-felt-deep px-2 py-1" value={reserveSeconds} onChange={(e) => setReserveSeconds(Math.max(0, Number(e.target.value)))} />
-            </label>
-            {!edison && (<>
-              <label className="flex items-center gap-2">
-                牌堆总数（轮数）
-                <input
-                  type="number"
-                  min={1}
-                  className="w-16 rounded bg-felt-deep px-2 py-1"
-                  placeholder="自动"
-                  value={packCount}
-                  onChange={(e) => {
-                    setPackCountTouched(true);
-                    setPackCount(e.target.value === '' ? '' : Math.max(1, Number(e.target.value)));
-                  }}
-                />
-                <span className="text-xs text-slate-400">默认 {defaultPackCount} 堆（{Math.max(1, Math.ceil(defaultPackCount / Math.max(1, maxPlayers)))} 轮）</span>
-                {cardPool ? (
-                  overLimit && !evenPackCount ? (
-                    <span className="text-xs text-amber-300">
-                      超过整除上限（{rawMaxPacks} 堆）：将使用全部 {poolCount} 张卡牌，不丢弃（最后一堆可能不满）
-                    </span>
-                  ) : overLimit && evenPackCount ? (
-                    <span className="text-xs text-amber-300">
-                      超过整除上限（{rawMaxPacks} 堆）：将取整到 {effectivePacks} 堆（{maxPlayers} 的倍数）
-                      {overLimitDrop > 0 ? `，必然丢弃 ${overLimitDrop} 张卡牌` : '，恰好用尽卡池不丢弃'}
-                    </span>
-                  ) : (
-                    <span className="text-xs text-slate-400">
-                      上限 {maxPacks} 堆{evenPackCount ? `（${maxPlayers} 的倍数）` : ''} · 使用 {effectivePacks * packSize} 张 · 剩余{' '}
-                      {Math.max(0, poolCount - effectivePacks * packSize)} 张随机丢弃
-                    </span>
-                  )
-                ) : (
-                  <span className="text-xs text-slate-500">请先选择卡池</span>
-                )}
-                {packCountInvalid && <span className="text-xs text-red-300">牌堆总数必须是人数（{maxPlayers}）的整数倍</span>}
-              </label>
-              <div className="flex items-center rounded border border-emerald-300/20 bg-emerald-950/30 px-3 py-1.5 text-xs text-emerald-100">
-                每位玩家可获得：{cardsPerPlayerLow === cardsPerPlayerHigh ? <b className="ml-1 text-gold">{cardsPerPlayerLow} 张</b> : <b className="ml-1 text-amber-300">{cardsPerPlayerLow}–{cardsPerPlayerHigh} 张</b>}
-                <span className="ml-2 text-slate-400">（按实际使用 {draftedCards} 张计算）</span>
+    <Portal>
+      <main className={ui.subpage}>
+        <div className={styles.content}>
+          <p className={ui.kicker}>赛事管理</p>
+          <h1>{created ? t.success : text.create}</h1>
+          {created ? (
+            <section className={ui.panel + ' ' + ui.stack + ' ' + styles.success}>
+              <h2>{name} · #{created.tid}</h2>
+              <p>{t.invite}</p>
+              <div className={styles.invite}>
+                <a href={created.url}>{created.url}</a>
+                <CopyButton value={created.url} />
               </div>
-              <label className="flex items-center gap-2">
-                <input type="checkbox" checked={evenPackCount} onChange={(e) => setEvenPackCount(e.target.checked)} />
-                牌堆数为人数整数倍
-              </label>
-            </>)}
-            <label className="flex items-center gap-2">
-              <input type="checkbox" checked={dropPublic} onChange={(e) => setDropPublic(e.target.checked)} />
-              公开被丢弃的卡牌
-            </label>
-            {!edison && (<>
-              <label className="flex items-center gap-2">
-                <input type="checkbox" checked={reseatEachRound} onChange={(e) => setReseatEachRound(e.target.checked)} />
-                每轮结束后随机重排玩家座位
-              </label>
-              <label className="flex items-center gap-2">
-                <input type="checkbox" checked={extraRatioEnabled} onChange={(e) => setExtraRatioEnabled(e.target.checked)} />
-                按比例配置额外卡
-                {extraRatioEnabled && (
-                  <>
-                    <input
-                      type="number"
-                      min={0}
-                      max={100}
-                      step={1}
-                      className="w-16 rounded bg-felt-deep px-2 py-1"
-                      value={extraRatioPercent}
-                      onChange={(e) => setExtraRatioPercent(e.target.value === '' ? 0 : Number(e.target.value))}
-                    />
-                    <span>%（每个完整牌堆 {mainPerPack} 主卡 + {extraPerPack} 额外卡）</span>
-                  </>
-                )}
-                {extraRatioInvalid && <span className="text-xs text-red-300">比例必须是 0–100 的整数</span>}
-              </label>
-              <label className="flex items-center gap-2">
-                卡堆组成
-                <select className="rounded bg-felt-deep px-2 py-1 disabled:cursor-not-allowed disabled:opacity-50" disabled={extraRatioEnabled} value={packStrategy} onChange={(e) => setPackStrategy(e.target.value)}>
-                  <option value="stratify">主卡/额外卡按比例均匀每堆</option>
-                  <option value="random">全随机</option>
-                  <option value="main_then_extra">先全主卡再全额外</option>
-                </select>
-                {extraRatioEnabled && <span className="text-xs text-amber-200">比例配置优先</span>}
-              </label>
-            </>)}
-          </div>
-          <div className="grid gap-2 sm:grid-cols-2">
-            <input
-              className="w-full rounded bg-felt-deep px-3 py-2 outline-none ring-gold/50 focus:ring-2"
-              placeholder="权限用户名（超级管理员可留空）"
-              autoComplete="username"
-              value={createUsername}
-              onChange={(e) => setCreateUsername(e.target.value)}
-            />
-            <input
-              className="w-full rounded bg-felt-deep px-3 py-2 outline-none ring-gold/50 focus:ring-2"
-              placeholder="创建 token"
-              type="password"
-              autoComplete="off"
-              value={createToken}
-              onChange={(e) => setCreateToken(e.target.value)}
-            />
-          </div>
-          <p className="text-xs text-slate-500">创建权限用户由超级管理员在管理台生成；超级管理员也可直接只填写 token。</p>
-          {error && <p className="text-xs text-red-300">{error}</p>}
-          <button onClick={create} disabled={!cardPool || packCountInvalid || extraRatioInvalid} className="yc-primary px-6 py-2.5 font-semibold disabled:cursor-not-allowed disabled:opacity-40">
-            创建比赛
-          </button>
-          <ConfirmModal
-            open={confirmFairness}
-            title="可能不公平，确认创建？"
-            onCancel={() => setConfirmFairness(false)}
-            onConfirm={() => {
-              setConfirmFairness(false);
-              void doCreate();
-            }}
-            confirmText="仍然创建"
-          >
-            <p className="text-xs leading-relaxed text-slate-300">
-              实际牌堆总数不是人数（{maxPlayers}）的整数倍：最后一轮无法让所有玩家各获得一堆。每堆卡数可以任意，无需是人数的倍数。
-            </p>
-          </ConfirmModal>
+              <p className={ui.hint}>{t.creator(created.createdBy)}</p>
+              <a href="/admin" className={ui.primary}>{text.admin}<Icon name="arrow" /></a>
+            </section>
+          ) : (
+            <form className={styles.setup} onChange={() => setError('')} onInvalidCapture={event => {
+              const details = (event.target as HTMLElement).closest('details');
+              if (details) details.open = true;
+            }} onSubmit={event => {
+              event.preventDefault();
+              if (blocked || ruleError) return;
+              if (!name.trim()) return setError(t.required);
+              if (preview?.uneven) setConfirmFairness(true);
+              else void doCreate();
+            }}>
+              <fieldset className={ui.stack} disabled={busy}>
+                <section className={ui.panel + ' ' + ui.stack}>
+                  <h2>{t.basics}</h2>
+                  <div className={styles.pair}>
+                    <label className={ui.field}>
+                      {t.name}
+                      <input placeholder={t.name} required value={name} onChange={e => setName(e.target.value)} />
+                    </label>
+                    <label className={ui.field}>
+                      {text.pool}
+                      <select required disabled={!pools.length} value={cardPool} onChange={e => setCardPool(e.target.value)}>
+                        {!cardPool && <option value="">{poolStatus === 'loading' ? t.loading : '请选择卡池'}</option>}
+                        {pools.map(p => <option key={p.name} value={p.name}>{p.name} ({p.count})</option>)}
+                      </select>
+                    </label>
+                    <NumberField label={t.players} min={2} max={edison ? EDISON_E3_MAX_PLAYERS : 32} value={maxPlayers}
+                      onChange={n => {
+                        setMaxPlayers(n);
+                        if (!formatTouched && n >= 2 && n <= 32) applyRecommendation(n);
+                      }} />
+                    <label className={ui.field}>
+                      {text.mode}
+                      <select value={mode} onChange={e => setMode(e.target.value as 'single' | 'match')}>
+                        <option value="match">{text.modes.match}</option>
+                        <option value="single">{text.modes.single}</option>
+                      </select>
+                    </label>
+                  </div>
+                  {poolStatus === 'failed' && (
+                    <div role="alert" className={styles.row}>
+                      <p className={ui.error}>{t.loadFailed}</p>
+                      <button className={ui.link} type="button" onClick={() => setPoolStatus('loading')}>{text.retry}</button>
+                    </div>
+                  )}
+                  {poolStatus === 'ready' && !pools.length && <p role="status" className={ui.hint}>{t.noPool}</p>}
+                </section>
+
+                <section className={ui.panel + ' ' + ui.stack}>
+                  <div className={styles.row}>
+                    <h2>{text.format}</h2>
+                    {Number.isInteger(maxPlayers) && maxPlayers >= 2 && maxPlayers <= 32 && (
+                      <button type="button" className={ui.link} onClick={() => { applyRecommendation(maxPlayers); setFormatTouched(false); }}>
+                        {t.recommend(maxPlayers)}
+                      </button>
+                    )}
+                  </div>
+                  <div className={styles.formats}>
+                    {(['round_robin', 'swiss', 'double_elimination'] as const).map(value => (
+                      <button key={value} type="button" aria-pressed={matchFormat === value}
+                        onClick={() => { setMatchFormat(value); setFormatTouched(true); }}>
+                        <b>{text.formats[value]}{matchFormat === value && <Icon name="check" size={17} />}</b>
+                        <span className={ui.hint}>{t.formats[value]}</span>
+                      </button>
+                    ))}
+                  </div>
+                  {matchFormat === 'swiss' && (
+                    <div className={styles.pair}>
+                      <NumberField label={t.swissRounds} min={1} max={maxRounds || 1} value={swissRoundCount}
+                        onChange={n => { setSwissRoundCount(n); setFormatTouched(true); }} />
+                      <label className={ui.field}>
+                        {t.playoff}
+                        <select value={playoffSize} onChange={e => { setPlayoffSize(Number(e.target.value)); setFormatTouched(true); }}>
+                          {!playoffOptions.includes(playoffSize) && <option disabled value={playoffSize}>前 {playoffSize} 名</option>}
+                          {playoffOptions.map(n => <option key={n} value={n}>{n === 0 ? t.noPlayoff : `前 ${n} 名`}</option>)}
+                        </select>
+                      </label>
+                    </div>
+                  )}
+                </section>
+
+                <section className={ui.panel + ' ' + ui.stack}>
+                  <h2>{t.draft}</h2>
+                  {edison ? <EdisonDraftRules /> : (
+                    <>
+                      <div className={styles.pair}>
+                        <NumberField label={t.packSize} min={1} max={1000} value={packSize} onChange={setPackSize} />
+                        <label className={ui.field}>
+                          {t.packCount}
+                          <input type="number" min={1} max={10000} placeholder={t.auto} value={requestedPacks ?? packCount}
+                            onChange={e => setRequestedPacks(e.target.value === '' ? '' : e.target.valueAsNumber)} />
+                        </label>
+                      </div>
+                      {preview && (
+                        <p className={ui.hint}>{preview.capped ? t.capped(preview.packs) : t.autoPacks(preview.recommended, preview.full)}</p>
+                      )}
+                      <div className={styles.checks}>
+                        <label><input type="checkbox" checked={evenPackCount} onChange={e => setEvenPackCount(e.target.checked)} />{t.even}</label>
+                        <label><input type="checkbox" checked={reseatEachRound} onChange={e => setReseatEachRound(e.target.checked)} />{t.reseat}</label>
+                        <label><input type="checkbox" checked={extraRatioEnabled} onChange={e => setExtraRatioEnabled(e.target.checked)} />{t.ratio}</label>
+                      </div>
+                      {extraRatioEnabled ? (
+                        <>
+                          <NumberField label={t.percent} min={0} max={100} value={extraRatioPercent} onChange={setExtraRatioPercent} />
+                          {Number.isFinite(extraPerPack) && extraRatioPercent >= 0 && extraRatioPercent <= 100 && (
+                            <p className={ui.hint}>{t.perPack(packSize - extraPerPack, extraPerPack)}</p>
+                          )}
+                        </>
+                      ) : (
+                        <label className={ui.field}>
+                          {t.strategy}
+                          <select value={packStrategy} onChange={e => setPackStrategy(e.target.value)}>
+                            <option value="stratify">{t.stratify}</option>
+                            <option value="random">{t.random}</option>
+                            <option value="main_then_extra">{t.mainFirst}</option>
+                          </select>
+                        </label>
+                      )}
+                    </>
+                  )}
+                  <label className={styles.check}><input type="checkbox" checked={dropPublic} onChange={e => setDropPublic(e.target.checked)} />{t.publicDrops}</label>
+                </section>
+
+                <details className={ui.panel}>
+                  <summary>
+                    <b>{t.deck}</b>
+                    <span>{[mainMin, mainMax, extraMax, sideMax].every(Number.isFinite) && t.deckSummary(mainMin, mainMax, extraMax, sideMax)}</span>
+                    <Icon name="down" />
+                  </summary>
+                  <div className={styles.pair}>
+                    <NumberField label={t.mainMin} min={0} max={250} value={mainMin} onChange={setMainMin} />
+                    <NumberField label={t.mainMax} min={1} max={250} value={mainMax} onChange={setMainMax} />
+                    <NumberField label={t.extra} min={0} max={250} value={extraMax} onChange={setExtraMax} />
+                    <NumberField label={t.side} min={0} max={250} value={sideMax} onChange={setSideMax} />
+                    <NumberField label={t.copies} min={1} max={100} value={edison ? 3 : maxCopies} disabled={edison} onChange={setMaxCopies} />
+                  </div>
+                </details>
+
+                <details className={ui.panel}>
+                  <summary>
+                    <b>{t.time}</b>
+                    <span>{[pickSeconds, reserveSeconds].every(Number.isFinite) && t.timeSummary(pickSeconds, reserveSeconds)}</span>
+                    <Icon name="down" />
+                  </summary>
+                  <div className={styles.pair}>
+                    <NumberField label={t.pick} min={1} max={604800} value={pickSeconds} onChange={setPickSeconds} />
+                    <NumberField label={t.reserve} min={0} max={604800} value={reserveSeconds} onChange={setReserveSeconds} />
+                    <NumberField label={t.turn} min={1} max={999} value={timeLimit} onChange={setTimeLimit} />
+                    {limitDeckbuilding && <NumberField label={t.building} min={1} max={604800} value={deckbuildingSeconds} onChange={setDeckbuildingSeconds} />}
+                  </div>
+                  <label className={styles.check}>
+                    <input type="checkbox" checked={limitDeckbuilding} onChange={e => setLimitDeckbuilding(e.target.checked)} />
+                    {t.limitBuilding}
+                  </label>
+                  {!limitDeckbuilding && <p className={ui.hint}>{t.unlimited}</p>}
+                </details>
+              </fieldset>
+
+              <aside className={styles.sidebar}>
+                <section className={ui.panel + ' ' + ui.stack}>
+                  <h2>{t.summary}</h2>
+                  <dl className={styles.preview} aria-live="polite">
+                    <div><dt>{text.format}</dt><dd>{text.formats[matchFormat]}</dd></div>
+                    <div><dt>{text.mode}</dt><dd>{mode === 'match' ? 'BO3' : 'BO1'}</dd></div>
+                    {edison && <div><dt>{t.rounds}</dt><dd>{EDISON_E3_ROUNDS.length}</dd></div>}
+                    {preview && (
+                      <>
+                        <div><dt>{t.rounds}</dt><dd>{preview.rounds}</dd></div>
+                        <div><dt>{t.packCount}</dt><dd>{preview.packs}</dd></div>
+                        <div><dt>{t.used}</dt><dd>{t.cards(preview.used)}</dd></div>
+                        <div><dt>{t.discarded}</dt><dd>{t.cards(preview.discarded)}</dd></div>
+                        <div className={styles.total}><dt>{t.each}</dt>
+                          <dd>{t.cards(preview.low === preview.high ? preview.low : preview.low + '–' + preview.high)}</dd>
+                        </div>
+                      </>
+                    )}
+                  </dl>
+                  {check && (
+                    <div className="border-t border-slate-600/50 pt-3">
+                      <DraftCheck result={check} players={maxPlayers}
+                        refresh={busy || poolStatus === 'loading' ? undefined : () => setPoolStatus('loading')} />
+                    </div>
+                  )}
+                  {check?.ready === false && <p className={styles.warning}>请调整轮抽设置或更换卡池后再创建比赛。</p>}
+                  {preview && preview.low < mainMin && <p className={styles.warning}>{t.seatWarning}</p>}
+                </section>
+                <fieldset disabled={busy} className={ui.panel + ' ' + ui.stack}>
+                  <h2>{t.credentials}</h2>
+                  <label className={ui.field}>
+                    {t.user}
+                    <input placeholder={t.userPlaceholder} autoComplete="username" value={createUsername} onChange={e => setCreateUsername(e.target.value)} />
+                  </label>
+                  <label className={ui.field}>
+                    {t.token}
+                    <input placeholder={t.token} type="password" autoComplete="off" required value={createToken} onChange={e => setCreateToken(e.target.value)} />
+                  </label>
+                  <p className={ui.hint}>{t.permission}</p>
+                  {(ruleError || error) && <p role="alert" className={ui.error}>{ruleError || error}</p>}
+                  <button disabled={blocked || !!ruleError} className={ui.primary}>
+                    <Icon name="plus" />{busy ? t.creating : text.create}
+                  </button>
+                </fieldset>
+              </aside>
+            </form>
+          )}
+          {confirmFairness && (
+            <PortalDialog title={t.fairness} closeLabel={text.close} onClose={() => setConfirmFairness(false)}>
+              <div className={ui.stack}>
+                <p className={ui.hint}>{t.warning}</p>
+                <div className={styles.row}>
+                  <button className={ui.secondary} onClick={() => setConfirmFairness(false)}>{t.cancel}</button>
+                  <button className={ui.primary} onClick={() => { setConfirmFairness(false); void doCreate(); }}>{t.proceed}</button>
+                </div>
+              </div>
+            </PortalDialog>
+          )}
         </div>
-      )}
-    </main>
+      </main>
+    </Portal>
   );
 }

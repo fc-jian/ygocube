@@ -24,13 +24,13 @@ const base = process.argv[2] || 'http://127.0.0.1:3330';
       return route.fulfill({ json });
     });
     await page.goto(base + '/t/1/matches/P1');
-    await page.getByRole('button', { name: '重新加载 / Reload', exact: true }).waitFor();
+    await page.getByRole('button', { name: '重新加载', exact: true }).waitFor();
     failInfo = false;
-    await page.getByRole('button', { name: '重新加载 / Reload', exact: true }).click();
-    await page.getByText('无法读取服务器地址 / Server address unavailable').waitFor();
+    await page.getByRole('button', { name: '重新加载', exact: true }).click();
+    await page.getByText('无法读取服务器地址').waitFor();
     assert.equal((await page.locator('body').innerText()).includes('localhost:7911'), false);
     failMeta = false;
-    await page.getByRole('button', { name: '重试 / Retry', exact: true }).click();
+    await page.getByRole('button', { name: '重试', exact: true }).click();
     await page.getByText('duel.example.test:7911', { exact: true }).waitFor();
 
     const legacyId = 'a'.repeat(32);
@@ -44,7 +44,7 @@ const base = process.argv[2] || 'http://127.0.0.1:3330';
     for (let n = 0; n < 10; n++) {
       await page.getByLabel('卡组名称', { exact: true }).fill('Stored deck ' + n);
       await page.getByRole('button', { name: '另存', exact: true }).click();
-      await page.getByRole('status').filter({ hasText: '已保存 / Saved' }).waitFor();
+      await page.getByRole('status').filter({ hasText: '已保存' }).waitFor();
     }
     await page.reload();
     await page.waitForFunction(() => document.querySelector('[aria-label="已保存卡组"]').options.length === 12);

@@ -6,12 +6,12 @@ import { isExtraDeckType } from '@/lib/cardInfo';
 import type { CardInfo } from '@/lib/types';
 import { workflowText } from './tournament-workflow-text';
 
-export function DeckFeedback({ issues, available, side, cardMap, move, retry, locale = 'zh' }: {
+export function DeckFeedback({ issues, available, side, cardMap, move, retry }: {
   issues: DeckIssue[]; available: number[]; side: number[]; cardMap: Record<number, CardInfo>;
   move: (code: number, from: 'side' | 'pool', to: 'main') => Promise<void>;
-  retry: () => Promise<void>; locale?: keyof typeof workflowText;
+  retry: () => Promise<void>;
 }) {
-  const text = workflowText[locale];
+  const text = workflowText;
   const moving = useRef(false);
   const [busy, setBusy] = useState(false);
   async function add(code: number, from: 'side' | 'pool') {

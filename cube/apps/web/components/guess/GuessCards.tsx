@@ -6,13 +6,12 @@ import type { CardInfo, CardSearchFilters, CardSearchParams, GuessCardPage, Gues
 import { CardWithTooltip } from '@/components/CardImage';
 import { CardSearchFields, cardSearchFiltersValid, cardSearchQuery } from '@/components/CardSearchFields';
 import { guessError, guessRequest } from './guess-client';
-import { fillText, GuessLanguage, GuessText } from './guess-text';
+import { fillText, GuessText } from './guess-text';
 
 type CardSelection = { selected: ReadonlySet<number>; enabled?: boolean; choose: (card: CardInfo) => void };
 
 type GuessCardsProps = {
   text: GuessText;
-  language: GuessLanguage;
   path: string;
   token?: string;
   request?: typeof guessRequest;
@@ -37,7 +36,7 @@ type CardResponse = {
 };
 
 export function GuessCards(props: GuessCardsProps) {
-  const { text, language, path, token, mode, searchMode = 'full', request = guessRequest } = props;
+  const { text, path, token, mode, searchMode = 'full', request = guessRequest } = props;
   const nameOnly = searchMode === 'name';
   const [input, setInput] = useState('');
   const [draft, setDraft] = useState<CardSearchFilters>({});
@@ -90,7 +89,7 @@ export function GuessCards(props: GuessCardsProps) {
             <option value="relevance">{text.searchOrder}</option>
           </select>
         </label>}
-        {!nameOnly && <CardSearchFields value={draft} onChange={setDraft} locale={language}
+        {!nameOnly && <CardSearchFields value={draft} onChange={setDraft}
           onClear={() => { setDraft({}); setFilter({ ...filter, page: 0, filters: {} }); }}>
           <button type="submit" className="guess-secondary" disabled={!canSearch}>{text.applyFilters}</button>
         </CardSearchFields>}

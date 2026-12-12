@@ -1,0 +1,148 @@
+.home {
+  background: var(--ink);
+  padding-bottom: clamp(2.5rem, 7vh, 6rem);
+}
+.hero {
+  display: flex;
+  align-items: center;
+  min-height: clamp(24rem, 33vw, 34rem);
+  padding-block: 3.5rem 4.5rem;
+  background:
+    linear-gradient(0deg, var(--ink) 0%, transparent 22%),
+    linear-gradient(90deg, #020f22e5, #041530ad 35%, transparent 58%),
+    url('../components/portal/astral-dragon.webp') 50% 43% / cover no-repeat;
+}
+.eyebrow {
+  display: flex;
+  align-items: center;
+  gap: .75rem;
+  color: var(--accent);
+  font-size: .94rem;
+  font-weight: 700;
+  letter-spacing: .24em;
+  text-transform: uppercase;
+}
+.eyebrow::after { content: ''; width: 5rem; height: 1px; background: linear-gradient(90deg, #69bdf9cc, transparent); }
+.hero h1 {
+  display: flex;
+  align-items: center;
+  margin: 1.1rem 0;
+  font-size: clamp(2.9rem, 4.55vw, 4.7rem);
+  line-height: 1.18;
+  font-weight: 900;
+  transform: skewX(-5deg);
+  letter-spacing: -.02em;
+  text-shadow: 0 .04em .4em #001a3bbe;
+  -webkit-text-stroke: .018em;
+}
+.hero h1 span { display: flex; align-items: center; }
+.hero h1 span + span::before {
+  content: '';
+  width: .15em;
+  height: .15em;
+  margin: 0 .265em;
+  background: var(--accent);
+  transform: rotate(45deg);
+  box-shadow: 0 0 .35em #469bffb0;
+}
+.hero p { color: #d3e3f5; font-size: clamp(1rem, 1.22vw, 1.17rem); max-width: 46%; line-height: 1.8; text-wrap: balance; text-shadow: 0 1px 5px #03122b; }
+.ctas { display: flex; gap: 1rem; margin-top: 2rem; }
+.ctas > * { min-width: 10rem; min-height: 3.25rem; font-size: 1.05rem; }
+.sectionTitle, .sectionTitle h2, .updated { display: flex; align-items: center; }
+.sectionTitle { gap: 1.5rem; padding: 1.65rem 0 1.35rem; }
+.sectionTitle h2 { gap: .7rem; font-size: 1.4rem; font-weight: 750; }
+.sectionTitle h2 svg { color: var(--accent); }
+.sectionTitle::after { content: ''; flex: 1; height: 1px; background: linear-gradient(90deg, #88b8ee35, #88b8ee12); }
+.updated { order: 1; gap: .45rem; color: #a3bad3; font-size: .875rem; padding-block: .5rem; }
+.version { font-family: ui-monospace, monospace; font-size: .79rem; color: #9ac8ee; margin-right: .55rem; }
+.updated time { color: #cce2f7; font-variant-numeric: tabular-nums; }
+.updated button { color: var(--accent); text-decoration: underline; }
+.tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: clamp(1rem, 1.6vw, 1.5rem); }
+.tile {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  padding: clamp(1rem, 1.6vw, 1.5rem);
+  min-height: 11.5rem;
+  aspect-ratio: 1.42;
+  width: 100%;
+  border-radius: 1rem;
+  box-shadow: inset 0 0 0 1px #ffffff26, 0 8px 26px #0002;
+  background: var(--surface);
+  transition: transform .25s, box-shadow .25s;
+}
+.tile[data-mode=duel] { --position: 0% 0%; --accent: #82b8ff; }
+.tile[data-mode=decks] { --position: 100% 0%; --accent: #64e6d1; }
+.tile[data-mode=guess] { --position: 0% 100%; --accent: #ffc175; }
+.tile[data-mode=draw] { --position: 100% 100%; --accent: #80d8ff; }
+.tile::before, .tile::after { content: ''; position: absolute; inset: 1px; border-radius: inherit; z-index: -1; }
+.tile::before {
+  background: url('../components/portal/modes.webp') var(--position) / 201% 201% no-repeat;
+  transition: transform .45s ease;
+}
+.tile::after {
+  background: linear-gradient(0deg, #061427fa, #061427c9 20%, transparent 66%),
+    linear-gradient(65deg, #0a0d1dad, transparent 70%);
+}
+.tile h3 { font-size: clamp(1.2rem, 1.6vw, 1.55rem); line-height: 1.3; font-weight: 750; }
+.tile span { display: block; color: var(--accent); margin-top: .42rem; font-size: .85rem; font-weight: 500; letter-spacing: .04em; }
+.tile svg { color: #dceeff; margin-bottom: 2px; transition: transform .25s; }
+@media (hover: hover) {
+  .tile:hover { transform: translateY(-4px); box-shadow: inset 0 0 0 1px var(--accent), 0 12px 30px #0006; }
+  .tile:hover::before { transform: scale(1.045); }
+  .tile:hover svg { color: var(--accent); transform: translateX(3px); }
+}
+@media (min-width: 1750px) {
+  .hero {
+    max-width: 118rem;
+    margin-inline: auto;
+    mask-image: linear-gradient(90deg, transparent, black 12%, black 90%, transparent);
+  }
+}
+@media (max-width: 62rem) {
+  .hero { min-height: 23rem; background-position: center, center, 40% 45%; }
+  .hero h1 { font-size: 5.2vw; }
+  .hero p { max-width: 52%; }
+  .ctas > * { min-width: 0; min-height: 3rem; padding-inline: 1.2rem; font-size: 1rem; }
+  .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .tile { padding: 1.35rem; aspect-ratio: 1.75; min-height: 0; }
+}
+@media (max-width: 44rem) {
+  .hero {
+    min-height: 0;
+    padding: clamp(11rem, 45vw, 17rem) 0 1.2rem;
+    background:
+      linear-gradient(0deg, var(--ink), #061124a3 32%, transparent 64%) 0 0 / 100% clamp(17.5rem, 71vw, 25rem) no-repeat,
+      url('../components/portal/astral-dragon.webp') 73% 0 / auto clamp(17.5rem, 71vw, 25rem) no-repeat;
+  }
+  .hero h1 { font-size: clamp(2rem, 9.9vw, 3.3rem); margin: .75rem 0; }
+  .hero p { max-width: 28rem; font-size: .93rem; }
+  .eyebrow { font-size: .72rem; gap: .5rem; }
+  .eyebrow svg { width: 20px; height: 20px; }
+  .ctas { gap: .75rem; margin-top: 1.3rem; }
+  .ctas > * { flex: 1; padding-inline: .35rem; gap: .4rem; }
+  .sectionTitle { gap: .85rem; padding: 1rem 0 .75rem; flex-wrap: wrap; }
+  .sectionTitle h2 { font-size: 1.15rem; gap: .5rem; }
+  .sectionTitle h2 svg { width: 18px; }
+  .updated { font-size: .75rem; gap: .3rem; flex-wrap: wrap; justify-content: flex-end; margin-left: auto; max-width: 13rem; }
+  .version { order: 1; margin: 0; font-size: .71rem; flex-basis: 100%; text-align: right; }
+  .sectionTitle h2 { white-space: nowrap; }
+  .sectionTitle::after { display: none; }
+  .tiles { gap: .82rem; }
+  .tile { aspect-ratio: 1.15; padding: .9rem; border-radius: .85rem; }
+  .tile h3 { font-size: 1.1rem; }
+  .tile span { font-size: .75rem; margin-top: .35rem; }
+  .tile svg { display: none; }
+}
+@media (max-width: 24rem) {
+  .sectionTitle { row-gap: .2rem; }
+  .updated { margin-left: 0; justify-content: start; }
+  .version { text-align: left; }
+  .hero p { font-size: .85rem; }
+  .tile { padding: .65rem; }
+  .tile h3 { font-size: 1rem; }
+  .tile span { font-size: .7rem; }
+}

@@ -28,7 +28,7 @@ export function deckPreviewAction(
   const { zone, index } = source;
   const cards = zone === 'pool' ? unused : deck[zone];
   if (cards?.[index] !== card.code) return null;
-  const text = workflowText.zh;
+  const text = workflowText;
   const home = isExtraDeckType(card.type) ? 'extra' : 'main';
   const destination = zone === 'side' || zone === 'pool' ? home : 'side';
   const send = (to: DeckZoneName | 'pool') => move(card.code, zone, to, undefined, zone === 'pool' ? undefined : index);

@@ -1,10 +1,12 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { matchStage } from '@/components/tournament-workflow-text';
 import { TransientNotice } from '@/components/TransientNotice';
 import { useParams } from 'next/navigation';
 import { api, apiDownload, decodePathSegment, encodePathSegment, Identity, readableApiError, resolvePlayerIdentity } from '@/lib/api';
 import { useTournamentFallbackPolling, useTournamentStream } from '@/lib/sse';
+import type { PublicMeta } from '@ygocube/shared';
 import { DraftState } from '@/components/TopBar';
 import { PlayerDraftReview } from '@/components/PlayerDraftReview';
 import { TokenPrompt } from '@/components/TokenPrompt';
@@ -60,7 +62,7 @@ function MatchesSession({ tid, pid }: { tid: string; pid: string }) {
       } catch (e) {
         if (!cancelled) {
           setIdentity(null);
-          setError(readableApiError(e, '比赛信息加载失败 / Could not load tournament'));
+          setError(readableApiError(e, '比赛信息加载失败'));
         }
       }
     })();
@@ -107,13 +109,13 @@ function MatchesSession({ tid, pid }: { tid: string; pid: string }) {
   const loadServer = useCallback(async () => {
     setServerError('');
     try {
-      const m = await api<{ srvpro: { host: string; gamePort: number }; webDuel?: { enabled: boolean } }>('/meta', { identity: null });
+      const m = await api<PublicMeta>('/meta', { identity: null });
       setServer({ host: m.srvpro.host, port: m.srvpro.gamePort });
       setWebDuelEnabled(m.webDuel?.enabled === true);
     } catch {
       setServer(null);
       setWebDuelEnabled(false);
-      setServerError('无法读取服务器地址 / Server address unavailable');
+      setServerError('无法读取服务器地址');
     }
   }, []);
   useEffect(() => { void loadServer(); }, [loadServer]);
@@ -122,7 +124,7 @@ function MatchesSession({ tid, pid }: { tid: string; pid: string }) {
   useTournamentFallbackPolling({ connected, enabled: !!identity, intervalMs: 15_000, onPoll: load });
 
   if (needToken) return <TokenPrompt tid={tid} pid={pid} onToken={(t) => { setNeedToken(false); setIdentity({ tid, pid, token: t }); }} />;
-  if (error && !info) return <main className="p-8 text-red-300" role="alert">{error}<button className="ml-3 underline" onClick={() => location.reload()}>重新加载 / Reload</button></main>;
+  if (error && !info) return <main className="p-8 text-red-300" role="alert">{error}<button className="ml-3 underline" onClick={() => location.reload()}>重新加载</button></main>;
   if (!info) return <main className="p-8 text-slate-400">加载中…</main>;
 
   const myMatch = matches.find((m) => m.resultA === null && m.resultB === null);
@@ -198,13 +200,13 @@ function MatchesSession({ tid, pid }: { tid: string; pid: string }) {
           )}
           {matches.map((m) => (
             <tr key={m.id} className="border-t border-felt-edge">
-              <td className="px-3 py-2 font-mono text-xs text-slate-400">{m.stage ? `${m.stage} · ` : ''}R{m.round}</td>
+              <td className="px-3 py-2 font-mono text-xs text-slate-400">{m.stage && matchStage[m.stage] && `${matchStage[m.stage]} · `}第 {m.round} 轮</td>
               <td className="px-3 py-2">{m.tableNo}</td>
               <td className="px-3 py-2 font-semibold text-gold">{pid}</td>
-              <td className="px-3 py-2 text-slate-500">vs</td>
+              <td className="px-3 py-2 text-slate-500">对阵</td>
               <td className="px-3 py-2">{m.opponent}</td>
               <td className="px-3 py-2 font-mono">{resultCell(m)}</td>
-              <td className="px-3 py-2 font-mono text-xs">{m.roomName ?? '-'}{webDuelEnabled && m.roomName && <div className="mt-2 flex gap-3"><a href={`/t/${tidPath}/watch/${m.id}`}>观战 / Watch</a><a href={`/t/${tidPath}/replay/${m.id}`}>录像 / Replay</a></div>}</td>
+              <td className="px-3 py-2 font-mono text-xs">{m.roomName ?? '-'}{webDuelEnabled && m.roomName && <div className="mt-2 flex gap-3"><a href={`/t/${tidPath}/watch/${m.id}`}>观战</a><a href={`/t/${tidPath}/replay/${m.id}`}>录像</a></div>}</td>
             </tr>
           ))}
         </tbody>
@@ -217,14 +219,14 @@ function MatchesSession({ tid, pid }: { tid: string; pid: string }) {
           <p className="text-sm text-slate-300">
             对手： <b>{myMatch.opponent}</b>
           </p>
-          {serverError && <p role="alert" className="mt-2 text-red-300">{serverError}<button className="ml-3 underline" onClick={() => void loadServer()}>重试 / Retry</button></p>}
+          {serverError && <p role="alert" className="mt-2 text-red-300">{serverError}<button className="ml-3 underline" onClick={() => void loadServer()}>重试</button></p>}
           {server && <p className="mt-2 text-xs text-slate-400">
             打开修改版 YGOPro-Cube 客户端，连接服务器{' '}
             <code className="font-mono text-gold">{server ? `${server.host}:${server.port}` : '读取中…'}</code>
             ，加入房间 <code className="font-mono text-gold">{myMatch.roomName ?? '等待创建房间…'}</code>
             ，昵称填写 <code className="font-mono text-gold">{pid}</code>。
           </p>}
-          {webDuelEnabled && myMatch.roomName && <a className="mt-4 inline-block rounded bg-emerald-700 px-5 py-3 text-white" href={`/t/${tidPath}/duel/${pidPath}`}>进入网页对战 / Play in browser</a>}
+          {webDuelEnabled && myMatch.roomName && <a className="mt-4 inline-block rounded bg-emerald-700 px-5 py-3 text-white" href={`/t/${tidPath}/duel/${pidPath}`}>进入网页对战</a>}
           {myMatch.roomName && (
             <button
               onClick={async () => {

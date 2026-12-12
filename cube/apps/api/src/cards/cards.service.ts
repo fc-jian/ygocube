@@ -3,6 +3,7 @@ import {
   CARD_ATTRIBUTES, CARD_LINK_DIRECTIONS, CARD_RACES, CARD_SUBTYPES, cardQueryTokens, parseCardSubtypeExpression,
   type CardSearchFilters, type CardSearchPage, type CardSearchParams, type CardSearchRange, type CardSearchSort, type CardSubtypeExpression, type DraftCopyKeys,
 } from '@ygocube/shared';
+import { createHash } from 'node:crypto';
 import fs from 'fs';
 import path from 'path';
 import { getDb } from '../db';
@@ -422,6 +423,8 @@ function matchesFilters(card: SearchCardRow, filters: CardSearchFilters): boolea
 @Injectable()
 export class CardsService {
   private loaded = false;
+  private catalogVersion: string | null = null;
+  private catalogTime: string | null = null;
   private fieldSizes?: ReadonlyMap<number, number>;
   private artworkCodes?: ReadonlyMap<number, number>;
   private readonly canonicalCodes = new Map<number, number>();
@@ -430,7 +433,7 @@ export class CardsService {
   private cdbMetadataLoaded = false;
   private expansionPicDirs: string[] | null = null;
 
-  private ensureLoaded(): void {
+  ensureLoaded(): void {
     if (this.loaded) return;
     const db = getDb();
     let cdbPath = config.server.cardsCdb;
@@ -460,6 +463,12 @@ export class CardsService {
       // eslint-disable-next-line @typescript-eslint/no-var-requires
       const Database = require('better-sqlite3');
       const sources = cardDatabasePaths(cdbPath);
+      // Capture the time of the actual inputs. Later file swaps should not
+      // change what the portal reports until the catalogue is reloaded.
+      const modified = Math.max(...sources.map(file => fs.statSync(file).mtimeMs));
+      const digests = sources.map(file => createHash('sha256').update(fs.readFileSync(file)).digest('hex'));
+      const digest = createHash('sha256').update(digests.join('')).digest('hex');
+      const sourceTime = Number.isFinite(modified) && modified > 0 ? new Date(modified).toISOString() : null;
       const dataByCode = new Map<number, DataRow>();
       const nameByRow = new Map<number, TextRow>();
       // Match the host: base first, then top-level expansions in filename order.
@@ -486,7 +495,7 @@ export class CardsService {
           setcodes_json, setnames_json, search_text, metadata_version)
          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       );
-      db.transaction(() => {
+      const catalogTime = db.transaction(() => {
         // A metadata rebuild is a snapshot replacement, not an upsert. If a
         // newer cards.cdb removed an entry, retaining the stale old row would
         // make it searchable and eligible for future pools indefinitely.
@@ -520,7 +529,16 @@ export class CardsService {
             d.race ?? 0, d.attribute ?? 0, d.atk ?? 0, defense, d.alias ?? 0,
             JSON.stringify(setCodes), JSON.stringify(setNames), labels.join(' ').normalize('NFKC').toLowerCase(), CARD_METADATA_VERSION);
         }
+        // Only a successful import records the original time. Touching files
+        // during a redeploy or restoring a backup must not advance it.
+        const key = 'catalog.sha256.' + digest;
+        db.prepare('INSERT OR IGNORE INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)')
+          .run(key, JSON.stringify({ digests, sourceTime }), new Date().toISOString());
+        const row = db.prepare('SELECT value FROM app_settings WHERE key=?').get(key) as { value: string };
+        return (JSON.parse(row.value) as { sourceTime: string | null }).sourceTime;
       })();
+      this.catalogTime = catalogTime;
+      this.catalogVersion = digest.slice(0, 12);
     } else {
       // synthetic pool for tests/dev without a cdb
       const insert = db.prepare(`INSERT OR REPLACE INTO cards
@@ -539,6 +557,16 @@ export class CardsService {
     this.loaded = true;
   }
 
+  catalogVersionId(): string | null {
+    this.ensureLoaded();
+    return this.catalogVersion;
+  }
+
+  catalogUpdatedAt(): string | null {
+    this.ensureLoaded();
+    return this.catalogTime;
+  }
+
   allCodes(): number[] {
     this.ensureLoaded();
     return (getDb().prepare('SELECT code FROM cards ORDER BY code').all() as CardRow[]).map((r) => r.code);
@@ -549,6 +577,21 @@ export class CardsService {
     const r = getDb().prepare('SELECT * FROM cards WHERE code=?').get(code) as CardRow | undefined;
     if (!r) return null;
     return this.toInfo(r);
+  }
+
+  /** Inventory checks need types only, never descriptions or alias lookups. */
+  typesFor(codes: readonly number[]): Map<number, number> {
+    this.ensureLoaded();
+    const requested = [...new Set(codes)];
+    const types = new Map<number, number>();
+    for (let offset = 0; offset < requested.length; offset += 500) {
+      const batch = requested.slice(offset, offset + 500);
+      const query = 'SELECT code, type FROM cards WHERE code IN (' + batch.map(() => '?').join(',') + ')';
+      for (const row of getDb().prepare(query).all(...batch) as { code: number; type: number }[]) {
+        types.set(row.code, row.type);
+      }
+    }
+    return types;
   }
 
   /** Batch exact-code lookup while preserving first-seen request order. */

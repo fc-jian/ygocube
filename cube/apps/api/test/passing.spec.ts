@@ -323,6 +323,61 @@ describe('passing draft: timers, pause, admin transitions', () => {
     }
   });
 
+  it('keeps eight private queues, hand guards and reserve time across a paused restart', () => {
+    jest.useFakeTimers();
+    let active: DraftService | undefined;
+    try {
+      const { tournaments, cards, draft, tid } = setupPassing('recovery', 8, 64, 4, {
+        packCount: 16, pickSeconds: 10, reserveSeconds: 5, reseatEachRound: false,
+      });
+      active = draft;
+      const seats = seatsOf(loadState(tid));
+      const hand = (pid: string) => tournaments.stateForPlayer(tid, pid).pack as {
+        index: number; cardsLeft: number; cards: number[]; pausedRemainingMs?: number;
+      };
+      const [first, second, waiting] = seats;
+      expect(new Set(seats.flatMap(pid => hand(pid).cards)).size).toBe(32);
+      expect(tournaments.stateForPlayer(tid, first).queueLengths).toEqual(
+        seats.map(playerId => ({ playerId, length: 1 })),
+      );
+      const original = hand(second);
+      draft.pick(tid, second, original.cards[0], undefined, undefined, original);
+      draft.pick(tid, first, hand(first).cards[0]);
+      const received = hand(second);
+      expect(received.index).not.toBe(original.index);
+      expect(received.cards).toHaveLength(3);
+      // Reject both a replay and a stale guard attached to a still-legal card.
+      for (const card of [original.cards[0], received.cards[0]]) {
+        expect(() => draft.pick(tid, second, card, undefined, undefined, original)).toThrow('CARD_NOT_AVAILABLE');
+      }
+      const choice = hand(waiting).cards[2];
+      draft.setPickAlternative(tid, waiting, choice, waiting, hand(waiting));
+      expect(tournaments.stateForPlayer(tid, second).pickAlternative).toBeNull();
+      jest.advanceTimersByTime(11_000);
+      draft.pauseByAdmin(tid, 'admin');
+      expect(hand(waiting).pausedRemainingMs).toBe(4000);
+      draft.onModuleDestroy();
+      resetStateCache();
+      active = new DraftService(cards, tournaments, new PoolsService(cards), new MatchesService(fakeSrvpro as any));
+      active.onModuleInit();
+      jest.advanceTimersByTime(60_000);
+      expect(hand(waiting).pausedRemainingMs).toBe(4000);
+      expect(tournaments.stateForPlayer(tid, waiting).pickAlternative).toBe(choice);
+      expect(hand(second).cards).toEqual(received.cards);
+      active.resumeByAdmin(tid, 'admin');
+      jest.advanceTimersByTime(3999);
+      expect(loadState(tid).picks).toHaveLength(2);
+      jest.advanceTimersByTime(1);
+      const autos = loadState(tid).picks.filter(p => p.auto);
+      expect(autos).toHaveLength(7);
+      expect(autos.filter(p => p.playerId === waiting)).toMatchObject([{ card: choice }]);
+      expect(tournaments.stateForPlayer(tid, waiting).draftReserveMs).toBe(0);
+    } finally {
+      active?.onModuleDestroy();
+      jest.useRealTimers();
+    }
+  });
+
   it('administrator pause freezes immediately; resume preserves exact per-player time', () => {
     jest.useFakeTimers();
     try {

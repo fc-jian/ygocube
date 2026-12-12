@@ -43,6 +43,146 @@ async function run() {
     } finally { await context.close(); }
   }
   try {
+    await scenario('portal navigation, catalogue time, dialog focus and invitation validation', async page => {
+      await page.route('**/api/meta', route => json(route, { cardPoolUpdatedAt: '2026-01-02T19:05:17Z', cardPoolVersion: 'abc123def456' }));
+      await page.route('**/api/t/42', route => json(route, tournament(42)));
+      await page.goto(base);
+      await page.getByText('版本 abc123def456').waitFor();
+      const button = name => page.getByRole('button', { name, exact: true });
+      for (const path of ['/duel', '/duel/decks', '/games/guess', '/games/dg/', '/create-tournament']) {
+        assert.ok(await page.locator('main a[href="' + path + '"]').isVisible(), path);
+      }
+      await button('菜单').click();
+      await page.getByRole('link', { name: '管理控制台' }).waitFor();
+      await page.keyboard.press('Escape');
+      await button('轮抽指南').click();
+      await page.getByRole('dialog', { name: '轮抽指南' }).waitFor();
+      await page.keyboard.press('Escape');
+      assert.equal(await page.locator('time').getAttribute('datetime'), '2026-01-02T19:05:17Z');
+      assert.match(await page.locator('time').innerText(), /2026.01.03 03:05/);
+      await button('菜单').click();
+      await page.getByRole('link', { name: '实用工具' }).click();
+      await page.getByRole('link', { name: /小世界计算器/ }).click();
+      await page.getByRole('heading', { name: '小世界现象检索计算器' }).waitFor();
+      await page.getByRole('link', { name: 'YGO Cube' }).click();
+      await button('加入比赛').click();
+      const invite = page.getByLabel('比赛 ID 或邀请链接');
+      assert.ok(await invite.evaluate(el => el === document.activeElement));
+      await invite.fill('https://other.example/t/42');
+      await invite.press('Enter');
+      await page.locator('[role="alert"]:not(#__next-route-announcer__)').waitFor();
+      await invite.fill(base + '/t/42?ref=sample#draft');
+      await invite.press('Enter');
+      await page.getByRole('heading', { name: 'Tournament 42' }).waitFor();
+      assert.equal(page.url(), base + '/t/42');
+    });
+
+    await scenario('opening hand calculator handles presets, invalid values and reset on mobile', async page => {
+      await page.goto(base + '/tools');
+      await page.getByRole('link', { name: /起手概率计算器/ }).click();
+      const result = page.getByRole('status');
+      await result.getByText('33.76%').waitFor();
+      await page.getByRole('button', { name: '抽 6 张' }).click();
+      await result.getByText('39.43%').waitFor();
+      await page.getByLabel('目标卡总数').fill('41');
+      await page.getByRole('alert').getByText(/40/).waitFor();
+      assert.doesNotMatch(await result.innerText(), /%/);
+      await page.getByLabel('目标卡总数').fill('0');
+      await result.getByText('0.00%', { exact: true }).waitFor();
+      await page.getByRole('button', { name: '重置' }).click();
+      await result.getByText('33.76%').waitFor();
+      await page.getByRole('link', { name: /返回实用工具/ }).click();
+      await page.getByRole('heading', { name: '小世界计算器' }).waitFor();
+    });
+
+    await scenario('catalogue retries failed reads and tolerates an older public API', async page => {
+      let reads = 0;
+      await page.route('**/api/meta', route => {
+        assert.equal(route.request().headers()['x-token'], undefined);
+        return ++reads === 1 ? json(route, {}, 503) : json(route, { srvpro: { host: 'localhost', gamePort: 7911 } });
+      });
+      await page.goto(base);
+      await page.getByRole('button', { name: '重试', exact: true }).click();
+      await page.getByText('暂无记录', { exact: true }).waitFor();
+      assert.equal(await page.locator('time').count(), 0);
+      assert.equal(reads, 2);
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+    }, { viewport: { width: 320, height: 740 } });
+
+    await scenario('registration retries a failed load and reopens a full tournament without a second join', async page => {
+      let loads = 0, joins = 0;
+      await page.route('**/api/t/9', route => ++loads === 1 ? json(route, { code: 'INTERNAL_ERROR' }, 503) : json(route, {
+        ...tournament(9), players: [player('A B'), player('Next')], config: { maxPlayers: 2 },
+      }));
+      await page.route('**/api/t/9/join', route => { joins++; return json(route, {}, 409); });
+      await page.goto(base + '/t/9');
+      await page.getByRole('button', { name: '重新加载' }).click();
+      await page.getByText('已满员').waitFor();
+      const id = page.getByPlaceholder('玩家 ID', { exact: true });
+      await id.fill('Unknown');
+      await id.press('Enter');
+      await page.locator('[role="alert"]:not(#__next-route-announcer__)').waitFor();
+      await id.fill('A B');
+      await id.press('Enter');
+      await page.waitForURL(base + '/t/9/draft/A%20B');
+      await page.getByPlaceholder('令牌', { exact: true }).waitFor();
+      assert.equal(joins, 0);
+    });
+
+    await scenario('tournament settings preserve rule validation, preview and creation credentials', async page => {
+      const requests = [];
+      await page.route('**/api/pools', route => json(route, [
+        { id: 2, name: 'Example', count: 520, draftFormat: 'edison_e3' },
+        { id: 3, name: 'Default', count: 540, isDefault: true, composition: { main: 530, extra: 10, unavailable: 0 } },
+      ]));
+      await page.route('**/api/tournaments', route => {
+        requests.push({ body: route.request().postDataJSON(), headers: route.request().headers() });
+        return json(route, { tid: 38, url: '/t/38', created_by: 'fixture' });
+      });
+      await page.goto(base + '/create-tournament');
+      await page.getByText('96 张', { exact: true }).waitFor();
+      await page.getByLabel('比赛名称').fill('Test tournament');
+      await page.getByLabel('创建用户名').fill('fixture');
+      await page.getByLabel('创建令牌').fill('test-creator');
+      const packs = page.getByLabel('牌堆总数', { exact: true });
+      const create = page.getByRole('button', { name: '创建比赛', exact: true });
+      const ratio = page.getByLabel('指定额外卡比例');
+      await packs.fill('');
+      await page.getByText('96 张', { exact: true }).waitFor();
+      await ratio.check();
+      const check = page.getByRole('group', { name: '发牌预检' });
+      await check.getByText('缺 86 张').waitFor();
+      assert.ok(await create.isDisabled());
+      await page.getByLabel('额外卡比例（%）').fill('0');
+      assert.ok(await create.isEnabled());
+      assert.equal(await check.getByText('充足').count(), 2);
+      await ratio.uncheck();
+      await packs.fill('13');
+      assert.ok(await create.isDisabled());
+      await page.getByLabel('牌堆数为人数整数倍').uncheck();
+      await create.click();
+      await page.getByRole('button', { name: '返回修改' }).click();
+      assert.equal(requests.length, 0);
+      await page.getByText('卡组限制', { exact: true }).click();
+      await page.getByLabel('主卡组下限').fill('64');
+      assert.ok(await create.isDisabled());
+      await page.getByLabel('主卡组下限').fill('40');
+      await page.getByRole('combobox', { name: '卡池', exact: true }).selectOption('Example');
+      await page.getByText('Edison 三轮轮抽').waitFor();
+      assert.equal(await packs.count(), 0);
+      await create.click();
+      await page.getByRole('link', { name: base + '/t/38' }).waitFor();
+      assert.equal(requests.length, 1);
+      const { body, headers } = requests[0];
+      assert.equal(body.cardPool, 'Example');
+      assert.equal(body.deckbuildingSeconds, null);
+      assert.equal(body.packCount, undefined);
+      assert.equal(body.extraRatioPercent, undefined);
+      assert.equal(body.createToken, undefined);
+      assert.equal(headers['x-create-token'], 'test-creator');
+      assert.equal(headers['x-create-user'], 'fixture');
+    }, { viewport: { width: 1366, height: 900 } });
+
     await scenario('player identity survives registration and navigation', async page => {
       const pid = 'A B%20+';
       const encoded = encodeURIComponent(pid);
@@ -72,6 +212,30 @@ async function run() {
       await ranking.click();
       await page.getByRole('heading', { name: new RegExp('积分榜单') }).waitFor();
       assert.equal(await page.getByRole('link', { name: '返回对战页' }).getAttribute('href'), '/t/1/matches/' + encoded);
+    });
+
+    await scenario('admin preflight uses active seats and refreshes corrected inventory', async page => {
+      let extra = 1;
+      await page.route('**/api/admin/t/11/state', route => json(route, {
+        ...tournament(11),
+        config: { maxPlayers: 4, cardPool: 'Example', packSize: 4, packCount: 4, extraRatioPercent: 25 },
+        players: [player('A'), player('B'), { ...player('C'), withdrawn: true }, { ...player('D'), eliminated: true }],
+      }));
+      await page.route('**/api/admin/t/11/pools', route => json(route, {
+        pools: [{ id: 2, name: 'Example', count: 20, createdAt: '2026-01-01T00:00:00Z', composition: { main: 20 - extra, extra, unavailable: 0 } }],
+        canEdit: false,
+      }));
+      await page.goto(base + '/admin');
+      await page.getByPlaceholder('比赛 ID').fill('11');
+      const check = page.getByRole('group', { name: '发牌预检' });
+      const start = page.getByRole('button', { name: '开始选牌', exact: true });
+      await check.getByText('发牌预检 · 2 人').waitFor();
+      await check.getByText('缺 3 张').waitFor();
+      assert.ok(await start.isDisabled());
+      extra = 4;
+      await check.getByRole('button', { name: '刷新卡池' }).click();
+      await check.getByText('额外卡 · 需 4 张，现有 4 张').waitFor();
+      assert.ok(await start.isEnabled());
     });
 
     await scenario('late admin response cannot act on previous tournament', async page => {
@@ -317,10 +481,10 @@ async function run() {
       await page.route('**/api/admin/t/11/state', route => json(route, { ...tournament(11), matches: rows, matchTableConflicts: rows.slice(0, 2) }));
       await page.goto(base + '/admin');
       await page.getByPlaceholder('比赛 ID').fill('11');
-      const conflicts = page.getByRole('complementary', { name: '桌号冲突 / Table conflicts' });
+      const conflicts = page.getByRole('complementary', { name: '桌号冲突' });
       await conflicts.waitFor();
-      assert.match(await conflicts.innerText(), /A1 vs B1 · 2 : 1/);
-      assert.match(await conflicts.innerText(), /A2 vs B2 · 待录入/);
+      assert.match(await conflicts.innerText(), /A1 对阵 B1 · 2 : 1/);
+      assert.match(await conflicts.innerText(), /A2 对阵 B2 · 待录入/);
       assert.equal(await conflicts.getByText(/A3/).count(), 0);
       assert.equal(await page.locator('#admin-match-1 button').isDisabled(), true);
       assert.equal(await page.locator('#admin-match-3 button').isEnabled(), true);
@@ -370,7 +534,7 @@ async function run() {
           deadlineAt: new Date(serverNow + 59000).toISOString(),
         } });
       });
-      await page.route('**/api/t/1/player/draft-confirm', route => { confirmed = true; return json(route, {}); });
+      await page.route('**/api/t/1/player/draft-confirm', route => { confirmed = true; return route.abort('failed'); });
       await page.goto(base + '/t/1/draft/P');
       const dialog = page.getByRole('dialog');
       await dialog.waitFor();
@@ -379,6 +543,64 @@ async function run() {
       assert.deepEqual(await buttons.evaluateAll(list => list.map(button => button.disabled)), [false, false]);
       await dialog.getByRole('button').click();
       await page.getByText('已确认开始选牌，等待其他玩家确认', { exact: false }).waitFor();
+    });
+
+    await scenario('a lost pick response and an offline hand change recover without replaying the pick', async page => {
+      let picked = false, next = false, reads = 0;
+      const writes = [];
+      await page.addInitScript(() => { const now = Date.now; Date.now = () => now() + 86400000; });
+      await page.route('**/api/t/1', route => json(route, { authRequired: false, players: [player('P')] }));
+      await page.route('**/api/t/1/state', route => {
+        reads++;
+        const serverNow = Date.now();
+        const pack = {
+          index: next ? 8 : 7, cardsLeft: 2, cards: next ? [203, 204] : [201, 202],
+          queueLength: 1, isMyTurn: true, deadlineAt: new Date(serverNow + 30000).toISOString(),
+        };
+        return json(route, {
+          ...state('P'), status: 'drafting', serverNow, pickedCards: picked ? [201] : [],
+          pack: !picked || next ? pack : null,
+        });
+      });
+      await page.route('**/api/t/1/cards?**', route => json(route, [201, 202, 203, 204].map(card)));
+      await page.route('**/api/t/1/pick', route => {
+        writes.push(route.request().postDataJSON());
+        picked = true;
+        return route.abort('failed');
+      });
+      await page.goto(base + '/t/1/draft/P');
+      const button = name => page.getByRole('button', { name, exact: true });
+      await button('Card 201').waitFor();
+      const timers = page.locator('header').getByText(/^(2[5-9]|30) 秒$/);
+      await timers.nth(1).waitFor();
+      const labels = await timers.allTextContents();
+      assert.equal(labels[0], labels[1]);
+      await button('Card 201').click();
+      await page.getByRole('dialog').getByRole('button', { name: '确认', exact: true }).click();
+      await page.getByText('暂无可选择的牌堆', { exact: false }).waitFor();
+      await page.context().setOffline(true);
+      await page.getByText(/网络已断开/).waitFor();
+      next = true;
+      const start = Date.now(), previous = reads;
+      await page.context().setOffline(false);
+      await button('Card 203').waitFor({ timeout: 5000 });
+      console.log('Reconnect ' + (Date.now() - start) + ' ms, state reads ' + (reads - previous));
+      assert.deepEqual(writes, [{ card_code: 201, pack_index: 7, cards_left: 2 }]);
+    });
+
+    await scenario('an interrupted lock response is reconciled with the server deck', async page => {
+      let writes = 0;
+      await page.route('**/api/t/1', route => json(route, { authRequired: false, players: [player('P')] }));
+      await page.route('**/api/t/1/state', route => json(route, {
+        ...state('P'), status: 'deckbuilding', deckIssues: [], pickedCards: [101],
+        deck: { main: [101], extra: [], side: [], lockedAt: writes ? new Date().toISOString() : null },
+      }));
+      await page.route('**/api/t/1/cards?**', route => json(route, [card(101)]));
+      await page.route('**/api/t/1/deck/lock', route => { writes++; return route.abort('failed'); });
+      await page.goto(base + '/t/1/deck/P');
+      await page.getByRole('button', { name: '锁定卡组', exact: true }).click();
+      await page.getByRole('button', { name: '解锁卡组', exact: true }).waitFor();
+      assert.equal(writes, 1);
     });
 
     await scenario('pick dialog traps focus and restores the invoking card', async page => {
@@ -470,6 +692,18 @@ async function run() {
       });
     }
 
+    await scenario('closed duel service explains unavailable options in Chinese', async page => {
+      await page.route('**/api/public/duel/options', route => json(route, { code: 'DUEL_DISABLED' }, 503));
+      await page.goto(base + '/duel');
+      await page.getByText('当前服务器未开放网页对战').waitFor();
+      await page.goto(base + '/duel/decks');
+      await page.getByText('当前服务器未开放网页对战').waitFor();
+      assert.equal(await page.getByLabel('禁限卡表').innerText(), '暂无可用卡表');
+      await page.getByText('高级筛选', { exact: true }).click();
+      const filters = page.locator('.deck-search details[open]');
+      assert.equal(await filters.evaluate(el => el.scrollWidth > el.clientWidth + 1), false);
+    });
+
     await scenario('replay decodes no frames between cursor changes', async page => {
       await page.clock.install();
       await page.addInitScript(() => {
@@ -483,7 +717,7 @@ async function run() {
         snapshots: [], cards: [], descriptions: {}, complete: true,
       }));
       await page.goto(base + '/t/1/replay/1');
-      await page.getByRole('button', { name: 'Game 1', exact: true }).waitFor();
+      await page.getByRole('button', { name: '第 1 局', exact: true }).waitFor();
       const before = await page.evaluate(() => window.decodeCalls);
       await page.getByRole('button', { name: '播放', exact: true }).click();
       await page.clock.runFor(1000);

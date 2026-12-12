@@ -1,4 +1,6 @@
 import { useTestDb, makeTournaments, TEST_POOL } from './helpers';
+import { getDb } from '../src/db';
+import { draftRequirements } from '@ygocube/shared';
 import { freeze, loadState, logEvent, unfreeze } from '../src/events/events.service';
 import { DraftService } from '../src/draft/draft.service';
 import { CardsService } from '../src/cards/cards.service';
@@ -328,6 +330,57 @@ describe('explicit per-pack extra ratio', () => {
     expect(packs.map((pack) => pack.order.length)).toEqual([24, 1]);
     expect(packs[0].order.filter((code) => cards.isExtraDeck(code))).toHaveLength(12);
     expect(packs[1].order.filter((code) => cards.isExtraDeck(code))).toHaveLength(1);
+  });
+
+  it('checks the actual inventory before a request and after an edit during confirmation', () => {
+    const { cards, pools } = setupRatioPool('live-ratio', 18, 6);
+    const tournaments = makeTournaments();
+    const draft = new DraftService(cards, tournaments, pools, new MatchesService(fakeSrvpro as any));
+    const { tid } = tournaments.create({
+      name: 'preflight', cardPool: 'live-ratio', maxPlayers: 2, packSize: 12, packCount: 2, extraRatioPercent: 25,
+    }, 'test');
+    for (const id of ['one', 'two']) tournaments.join(tid, id, id);
+    const original = pools.getByName('live-ratio')!;
+    const summary = () => pools.list().find(p => p.id === original.id)!;
+    const eventCount = () => getDb().prepare('SELECT COUNT(*) AS n FROM events WHERE tournament_id=?').get(tid);
+    const main = cards.poolCodes().filter(code => !cards.isExtraDeck(code)).slice(0, 24);
+    try {
+      const before = eventCount();
+      pools.update(original.id, main);
+      const random = jest.spyOn(Math, 'random');
+      let failure: unknown;
+      const current = summary();
+      const preview = draftRequirements(current.composition, { players: 2, packSize: 12, packCount: 2, extraRatioPercent: 25 });
+      try {
+        draft.requestStartDraft(tid, 'admin');
+      } catch (error) {
+        failure = error;
+      } finally {
+        // Restore before Jest formats exception stacks (source-map sorting uses randomness).
+        const calls = random.mock.calls.length;
+        random.mockRestore();
+        expect(calls).toBe(0);
+      }
+      expect(current).not.toHaveProperty('codes');
+      expect(current.composition).toEqual({ main: 24, extra: 0, unavailable: 0 });
+      expect(preview).toMatchObject({ ready: false, missingMain: 0, missingExtra: 6 });
+      expect(failure).toMatchObject({ message: 'INSUFFICIENT_PACK_RATIO', details: { missingExtra: 6 } });
+      expect(eventCount()).toEqual(before);
+      expect(loadState(tid).draftStartConfirmation).toBeFalsy();
+      pools.update(original.id, original.codes);
+      draft.requestStartDraft(tid, 'admin');
+      draft.confirmDraftStart(tid, 'one');
+      pools.update(original.id, main);
+      const pending = eventCount();
+      expect(() => draft.confirmDraftStart(tid, 'two')).toThrow('INSUFFICIENT_PACK_RATIO');
+      expect(eventCount()).toEqual(pending);
+      expect(loadState(tid).packs).toHaveLength(0);
+      pools.update(original.id, original.codes);
+      expect(draft.confirmDraftStart(tid, 'two').started).toBe(true);
+      expect(loadState(tid).packs.map(p => p.order.filter(code => cards.isExtraDeck(code)).length)).toEqual([3, 3]);
+    } finally {
+      draft.onModuleDestroy();
+    }
   });
 
   it('rejects an unavailable ratio before writing packs or phase events', () => {

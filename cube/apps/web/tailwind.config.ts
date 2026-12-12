@@ -5,7 +5,7 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
-        felt: { DEFAULT: '#14332a', deep: '#0b1f19', edge: '#1f4a3c' },
+        felt: { DEFAULT: '#112942', deep: '#09192c', edge: '#1d4269' },
         gold: '#d4af37',
       },
     },

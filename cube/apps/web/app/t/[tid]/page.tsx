@@ -1,124 +1,188 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { useParams, useRouter } from 'next/navigation';
-import { api, encodePathSegment, readableApiError, storeToken, readIdentity } from '@/lib/api';
+import type { TournamentConfig, TournamentPhase } from '@ygocube/shared';
+import { ApiError, api, apiErrorCode, encodePathSegment, readIdentity, readableApiError, storeToken } from '@/lib/api';
+import { CopyButton, Icon, Portal } from '@/components/portal/Portal';
+import { portalText as text } from '@/components/portal/text';
+import ui from '@/components/portal/portal.module.css';
+import styles from './entry.module.css';
 
-export default function 报名参加Page() {
-  const params = useParams<{ tid: string }>()!;
+interface TournamentSummary {
+  name: string;
+  config: TournamentConfig;
+  status: TournamentPhase;
+  frozen: boolean;
+  players: { playerId: string }[];
+}
+
+export default function TournamentEntryPage() {
+  const { tid } = useParams<{ tid: string }>()!;
+  return <TournamentEntry key={tid} tid={tid} />;
+}
+
+function TournamentEntry({ tid }: { tid: string }) {
   const router = useRouter();
-  const tid = params.tid;
-  const tidPath = encodePathSegment(tid);
-  const [info, setInfo] = useState<any>(null);
+  const path = '/t/' + encodePathSegment(tid);
+  const [info, setInfo] = useState<TournamentSummary | null>(null);
+  const [retry, setRetry] = useState(0);
+  const [loadError, setLoadError] = useState<'missing' | 'offline' | null>(null);
   const [playerId, setPlayerId] = useState('');
   const [displayName, setDisplayName] = useState('');
-  const [token, setToken] = useState<string | null>(null);
+  const [saved, setSaved] = useState('');
+  const [token, setToken] = useState('');
   const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    api(`/t/${tidPath}`).then(setInfo).catch(() => setError('比赛不存在'));
-  }, [tidPath]);
+    const controller = new AbortController();
+    const { signal } = controller;
+    api<TournamentSummary>(path, { identity: null, signal }).then(summary => {
+      if (signal.aborted) return;
+      const pid = readIdentity(tid)?.pid;
+      if (pid && summary.players.some(p => p.playerId === pid)) setSaved(pid);
+      setInfo(summary);
+    }).catch(e => {
+      if (!signal.aborted) setLoadError(e instanceof ApiError && (e.status === 404 || e.code === 'TOURNAMENT_NOT_FOUND') ? 'missing' : 'offline');
+    });
+    return () => controller.abort();
+  }, [path, retry, tid]);
 
-  const join = async () => {
-    const normalizedPlayerId = playerId.trim();
-    if (!normalizedPlayerId) {
-      setError('请输入玩家 ID');
+  const pid = playerId.trim();
+  const playerPage = (id: string) => path + '/draft/' + encodePathSegment(id);
+  const registered = info?.players.some(p => p.playerId === pid);
+  const full = info && info.players.length >= info.config.maxPlayers;
+  const closed = info?.frozen || info?.status !== 'registration' || full;
+
+  async function findRegistration() {
+    const latest = await api<TournamentSummary>(path, { identity: null });
+    setInfo(latest);
+    if (!latest.players.some(p => p.playerId === pid)) return false;
+    router.push(playerPage(pid));
+    return true;
+  }
+
+  async function join(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy || !info) return;
+    if (!/^[\x20-\x7E]{1,19}$/.test(pid) || pid.includes('$')) {
+      setError(text.playerError);
       return;
     }
-    // 进房昵称即玩家 ID（YGOPro 协议仅支持 ASCII 文本），非 ASCII 无法进入游戏，前端先行拦截
-    if (!/^[\x20-\x7E]{1,19}$/.test(normalizedPlayerId) || normalizedPlayerId.includes('$')) {
-      setError('玩家 ID 需为 1–19 个 ASCII 字符，且不能包含 $（YGOPro 协议限制）');
+    // Returning players verify their token on the player page, including on another device.
+    if (registered) {
+      router.push(playerPage(pid));
       return;
     }
-
-    // A player changing devices has no token cookie, but the public tournament
-    // summary still knows that the ID is already registered. Do not call join
-    // (which correctly rejects duplicates/full rooms); send them to the player
-    // page where the token prompt can authenticate the existing registration.
-    let currentInfo = info;
-    if (!currentInfo) {
-      try {
-        currentInfo = await api(`/t/${tidPath}`);
-      } catch {
-        currentInfo = null;
-      }
-    }
-    if (currentInfo?.players?.some((p: { playerId: string }) => p.playerId === normalizedPlayerId)) {
-      router.push(`/t/${tidPath}/draft/${encodePathSegment(normalizedPlayerId)}`);
-      return;
-    }
-
+    setBusy(true);
+    setError('');
     try {
-      const r = await api<{ token: string }>(`/t/${tidPath}/join`, { method: 'POST', body: { player_id: normalizedPlayerId, display_name: displayName || normalizedPlayerId } });
-      setToken(r.token);
-      storeToken(tid, normalizedPlayerId, r.token);
-    } catch (e: any) {
-      // Handle a race where another view registered the same ID after the
-      // public summary was loaded. Refresh once and use the same recovery path.
-      if (e.code === 'ALREADY_JOINED' || e.code === 'TOURNAMENT_FULL') {
-        try {
-          const latest = await api<{ players?: { playerId: string }[] }>(`/t/${tidPath}`);
-          if (latest.players?.some((p) => p.playerId === normalizedPlayerId)) {
-            router.push(`/t/${tidPath}/draft/${encodePathSegment(normalizedPlayerId)}`);
-            return;
-          }
-        } catch {
-          // Keep the original API error below when the refresh fails.
-        }
+      if (closed) {
+        // Recheck the roster in case the player joined in another tab after the first load.
+        if (!await findRegistration()) setError(text.unknown);
+        return;
       }
-      setError(readableApiError(e, '报名失败，请稍后重试'));
+      const result = await api<{ token: string }>(path + '/join', {
+        method: 'POST', identity: null, body: { player_id: pid, display_name: displayName.trim() || pid },
+      });
+      setToken(result.token);
+      setSaved(pid);
+      storeToken(tid, pid, result.token);
+    } catch (e) {
+      // Another registration may have claimed the ID or filled the last seat.
+      if (['ALREADY_JOINED', 'TOURNAMENT_FULL', 'WRONG_PHASE'].includes(apiErrorCode(e))) {
+        try {
+          if (await findRegistration()) return;
+        } catch { /* Preserve the original registration error. */ }
+      }
+      const fallback = closed ? text.offline : text.failed;
+      setError(readableApiError(e, fallback));
+    } finally {
+      setBusy(false);
     }
-  };
+  }
 
-  const existing = readIdentity(tid);
+  const count = (info?.players.length ?? 0) + (token ? 1 : 0);
+  const phase = info && (info.frozen ? text.frozen
+    : info.status === 'registration' && count >= info.config.maxPlayers ? text.full : text.status[info.status]);
 
   return (
-    <main className="mx-auto mt-12 max-w-md px-4 sm:mt-20">
-      <div className="yc-panel p-6 sm:p-8">
-        <h1 className="mb-1 text-xl font-bold text-gold">{info?.name ?? '比赛'}</h1>
-        <p className="mb-4 text-xs text-slate-400">
-          {info?.playerCount}/{info?.config?.maxPlayers} 人 · 阶段： {info?.status}
-        </p>
-        {token ? (
-          <div className="space-y-3">
-            <p className="text-sm text-emerald-300">报名成功！请保存你的令牌（仅显示一次）：</p>
-            <code className="block break-all rounded bg-felt-deep p-3 font-mono text-xs text-gold">{token}</code>
-            <a href={`/t/${tidPath}/draft/${encodePathSegment(playerId.trim())}`} className="block rounded bg-gold px-4 py-2 text-center font-semibold text-felt-deep">
-              进入我的页面
-            </a>
-          </div>
-        ) : existing ? (
-          <div className="space-y-3">
-            <p className="text-sm text-slate-300">
-              已登录：<b>{existing.pid}</b>。
-            </p>
-            <a href={`/t/${tidPath}/draft/${encodePathSegment(existing.pid)}`} className="block rounded bg-gold px-4 py-2 text-center font-semibold text-felt-deep">
-              进入我的页面
-            </a>
-          </div>
-        ) : (
-          <div className="space-y-3">
-            <input
-              className="w-full rounded bg-felt-deep px-3 py-2 outline-none ring-gold/50 focus:ring-2"
-              placeholder="玩家 ID"
-              maxLength={19}
-              value={playerId}
-              onChange={(e) => setPlayerId(e.target.value)}
-            />
-            <input
-              className="w-full rounded bg-felt-deep px-3 py-2 outline-none ring-gold/50 focus:ring-2"
-              placeholder="显示名称（可选）"
-              maxLength={64}
-              value={displayName}
-              onChange={(e) => setDisplayName(e.target.value)}
-            />
-            {error && <p className="text-xs text-red-300">{error}</p>}
-            <button onClick={join} className="w-full rounded bg-gold px-4 py-2 font-semibold text-felt-deep hover:brightness-110">
-              报名参加
-            </button>
-          </div>
-        )}
-      </div>
-    </main>
+    <Portal>
+      <main className={ui.subpage}>
+        <div className={styles.entry}>
+          {!info ? (
+            <section className={ui.panel + ' ' + ui.stack}>
+              <p className={ui.kicker}>比赛 #{tid}</p>
+              {loadError ? (
+                <>
+                  <p className={ui.error} role="alert">{text[loadError]}</p>
+                  <button className={ui.secondary} onClick={() => { setLoadError(null); setRetry(n => n + 1); }}>{text.retry}</button>
+                  <a href="/" className={ui.link}>{text.home}</a>
+                </>
+              ) : <p role="status">{text.loading}</p>}
+            </section>
+          ) : (
+            <>
+              <section className={styles.summary}>
+                <p className={ui.kicker}><Icon name="trophy" /> 比赛 #{tid}</p>
+                <h1>{info.name}</h1>
+                <div className={styles.count}>
+                  <span>{phase}</span>
+                  <span>{text.players} <b>{count}</b> / {info.config.maxPlayers}</span>
+                </div>
+                <progress aria-label={text.players} max={info.config.maxPlayers} value={count} />
+                <dl>
+                  {info.config.cardPool && <div><dt>{text.pool}</dt><dd>{info.config.cardPool}</dd></div>}
+                  {info.config.matchFormat && <div><dt>{text.format}</dt><dd>{text.formats[info.config.matchFormat]}</dd></div>}
+                  {info.config.mode && <div><dt>{text.mode}</dt><dd>{text.modes[info.config.mode]}</dd></div>}
+                </dl>
+              </section>
+              <section className={ui.panel}>
+                {saved ? (
+                  <div className={ui.stack}>
+                    <h2>{token ? text.success : text.saved}</h2>
+                    <p>{text.playerId} · <b>{saved}</b></p>
+                    {token && (
+                      <div>
+                        <p className={ui.hint}>{text.tokenHelp}</p>
+                        <code className={styles.token} aria-label={text.token}>{token}</code>
+                        <CopyButton value={token} />
+                      </div>
+                    )}
+                    <a className={ui.primary} href={playerPage(saved)}>{text.enter}<Icon name="arrow" /></a>
+                    {!token && <button className={ui.link} onClick={() => setSaved('')}>{text.switchPlayer}</button>}
+                  </div>
+                ) : (
+                  <form className={ui.stack} onSubmit={join}>
+                    <h2>{registered || closed ? text.return : text.register}</h2>
+                    <div>
+                      <label className={ui.field}>
+                        {text.playerId}
+                        <input placeholder={text.playerId} maxLength={19} value={playerId} disabled={busy}
+                          onChange={e => { setPlayerId(e.target.value); setError(''); }}
+                          autoComplete="off" spellCheck={false} autoCapitalize="none" aria-describedby="id-help" />
+                      </label>
+                      <p className={ui.hint + ' mt-2'} id="id-help">{closed || registered ? text.registeredHelp : text.playerHelp}</p>
+                    </div>
+                    {!closed && !registered && (
+                      <label className={ui.field}>
+                        {text.displayName}
+                        <input placeholder={text.defaultName} maxLength={64} value={displayName} disabled={busy}
+                          onChange={e => { setDisplayName(e.target.value); setError(''); }} />
+                      </label>
+                    )}
+                    {error && <p role="alert" className={ui.error}>{error}</p>}
+                    <button className={ui.primary} disabled={busy}>
+                      {busy ? text.busy : registered || closed ? text.enter : text.register}<Icon name="arrow" size={19} />
+                    </button>
+                  </form>
+                )}
+              </section>
+            </>
+          )}
+        </div>
+      </main>
+    </Portal>
   );
 }

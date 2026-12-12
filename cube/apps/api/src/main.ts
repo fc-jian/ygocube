@@ -2,6 +2,7 @@ import { DuelService } from './duel/duel.service';
 import { NestFactory } from '@nestjs/core';
 import { ArgumentsHost, Catch, ExceptionFilter, HttpException } from '@nestjs/common';
 import { AppModule } from './app.module';
+import { CardsService } from './cards/cards.service';
 import { config, validateStartupSecurity } from './config';
 import { getDb } from './db';
 import express, { Request, Response, NextFunction } from 'express';
@@ -108,10 +109,9 @@ export class ApiExceptionFilter implements ExceptionFilter {
 async function bootstrap() {
   validateStartupSecurity();
   getDb(); // init schema
-  // eager card import (cards.cdb): search/pools need the table warm
-  const { CardsService } = require('./cards/cards.service');
-  new CardsService().allCodes();
   const app = await NestFactory.create(AppModule, { logger: ['error', 'warn', 'log'], bodyParser: false });
+  // Warm the same catalogue instance used by searches, pools and public metadata.
+  app.get(CardsService).ensureLoaded();
   app.enableShutdownHooks();
   app.use(cookieParser);
   app.use(compressJsonResponse);

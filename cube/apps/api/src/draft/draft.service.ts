@@ -1,11 +1,12 @@
 import { Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
-import { EDISON_E3_ROUNDS, type DraftReview } from '@ygocube/shared';
+import { EDISON_E3_ROUNDS, extraForPack, type DraftReview, type DraftRules } from '@ygocube/shared';
 import {
   afterEventCommit,
   draftPlayers,
   loadState,
   logEvent,
   getConfig,
+  getDraftConfig,
   persistMeta,
   TournamentState,
   PackState,
@@ -24,6 +25,7 @@ import { MatchesService } from '../matches/matches.service';
 import { DecksService } from '../decks/decks.service';
 import { playerDraftHands } from './draft-review';
 import { remainingCardsForPack } from '../cards/card-visibility';
+import { checkedInventory } from './inventory';
 import { createEdisonPacks, requiresEdisonPair, shuffle } from './edison-draft';
 
 interface ExpectedPack { index: number; cardsLeft: number }
@@ -155,6 +157,11 @@ export class DraftService implements OnModuleInit, OnModuleDestroy {
     if (existing && new Date(existing.deadlineAt).getTime() > now) {
       return this.startConfirmationView(existing);
     }
+    // Reject known shortages before opening a confirmation window. The final
+    // confirmation always reads the live pool again in its own transaction.
+    const cfg = getDraftConfig(state);
+    checkedInventory(this.pools.resolve(cfg.cardPool), this.cards,
+      this.draftRules(cfg, participants.length));
     if (existing) {
       // A stale request can be retried by the administrator.  The cancellation
       // is recorded before the new request so replay clearly shows why the
@@ -378,105 +385,44 @@ export class DraftService implements OnModuleInit, OnModuleDestroy {
     return seatMap;
   }
 
+  private draftRules(cfg: Record<string, any>, players: number): DraftRules {
+    return {
+      players, draftFormat: cfg.draftFormat,
+      packSize: cfg.packSize,
+      packCount: cfg.packCount ?? undefined, evenPackCount: cfg.evenPackCount !== false,
+      extraRatioPercent: cfg.draftFormat === 'edison_e3' ? null : normalizeExtraRatioPercent(cfg.extraRatioPercent),
+      dropMode: cfg.dropMode,
+    };
+  }
+
   private standardPacks(cfg: Record<string, any>, rawCfg: Record<string, unknown>, n: number, poolCodes: number[]) {
-    // packs: shuffled pool (card pool or full card table), pack size = n * multiple, drop last (public)
-    for (let i = poolCodes.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [poolCodes[i], poolCodes[j]] = [poolCodes[j], poolCodes[i]];
-    }
-    // 剩余卡处理（dev_docs/05 §3，DropMode）：
-    //  use_all            = 所有卡进牌堆，最后一堆可以不满（不做整除要求）
-    //  drop_leftover      = 只丢弃无法整除的余数，不要求牌堆数是玩家数倍数
-    //  drop_leftover_exact= 丢弃余数且要求牌堆数是玩家数倍数（旧 dropLeftover=true 行为）
-    //  packCount 显式设置时优先：≤ 整除上限 floor(池卡数/packSize) = 固定牌堆总数，剩余卡全部随机丢弃；
-    //  > 上限 = 不丢弃——用全部卡池，堆数 = ceil(池卡数/packSize)（末堆可不满）
-    //  dropPublic=false 时丢弃卡牌不公开（只从卡池移除，不进入公开列表）
-    const packSize = (rawCfg.packSize as number | undefined) ?? n * ((rawCfg.packSizeMultiple as number | undefined) ?? 3);
-    const dropMode =
-      cfg.dropMode === 'use_all' || cfg.dropMode === 'drop_leftover' || cfg.dropMode === 'drop_leftover_exact'
-        ? cfg.dropMode
-        : cfg.dropLeftover === false
-          ? 'use_all'
-          : 'drop_leftover_exact'; // 旧配置兼容
-    const dropPublic = (rawCfg.dropPublic as boolean | undefined) === true; // 默认不公开丢弃列表
-    const explicitPacks = (rawCfg.packCount as number | undefined) ?? 0;
-    // evenPackCount（默认开）：牌堆数须为人数整数倍——显式 packCount 非倍数直接拒绝；
-    // 自动/钳制结果向下取整到最大倍数（余数按 dropPublic 规则处理）；不足一整轮时兜底不取整
-    const evenPackCount = (rawCfg.evenPackCount as boolean | undefined) !== false;
-    let packCount: number;
-    if (explicitPacks >= 1) {
-      const want = Math.floor(explicitPacks);
-      if (evenPackCount && want % n !== 0) throw new Error('PACKCOUNT_NOT_MULTIPLE');
-      // 超过整除上限：推断为"用全部卡池"（末堆可不满），不丢弃；之后 evenPackCount 取整块仍可能产生弃置
-      const maxFull = Math.floor(poolCodes.length / packSize);
-      packCount = want <= maxFull ? want : Math.max(1, Math.ceil(poolCodes.length / packSize));
-    } else if (dropMode === 'use_all') {
-      packCount = Math.max(1, Math.ceil(poolCodes.length / packSize));
-    } else {
-      const rawCount = Math.floor(poolCodes.length / packSize);
-      packCount = Math.max(1, dropMode === 'drop_leftover_exact' ? rawCount - (rawCount % n) : rawCount);
-    }
-    if (evenPackCount && packCount % n !== 0) {
-      const m = packCount - (packCount % n);
-      if (m >= n) packCount = m;
-    }
-    // Before arranging packs, choose the drafted subset. The optional explicit
-    // extra ratio is authoritative and is handled separately below; legacy
-    // tournaments retain the historical proportional subset and pack strategy.
-    const allMain: number[] = [];
-    const allExtra: number[] = [];
-    for (const code of poolCodes) {
-      const info = this.cards.get(code);
-      ((info && info.type & 0x4802040) ? allExtra : allMain).push(code);
-    }
-    const extraRatioPercent = normalizeExtraRatioPercent(rawCfg.extraRatioPercent);
+    const rules = this.draftRules(cfg, n);
+    const { packSize, extraRatioPercent } = rules;
+    const pool = checkedInventory(poolCodes, this.cards, rules);
+    const { packs: packCount, used: draftedCount } = pool.layout;
+    const allMain = shuffle(pool.main), allExtra = shuffle(pool.extra);
+    const dropPublic = rawCfg.dropPublic === true;
     let discardedPoolCodes: number[];
     let codes: number[];
-    if (extraRatioPercent !== null) {
-      // Each pack gets its own rounded target. This also handles a short final
-      // pack using its actual size rather than the configured full pack size.
-      const packSizes = Array.from({ length: packCount }, (_, k) => Math.max(0, Math.min(packSize, poolCodes.length - k * packSize)));
-      const targetExtraByPack = packSizes.map((size) => Math.round(size * extraRatioPercent / 100));
-      const requiredExtra = targetExtraByPack.reduce((sum, count) => sum + count, 0);
-      const requiredMain = packSizes.reduce((sum, size, index) => sum + size - targetExtraByPack[index], 0);
-      if (requiredExtra > allExtra.length || requiredMain > allMain.length) {
-        throw Object.assign(new Error('INSUFFICIENT_PACK_RATIO'), {
-          details: {
-            extraRatioPercent,
-            packSize,
-            packCount,
-            requiredMain,
-            availableMain: allMain.length,
-            requiredExtra,
-            availableExtra: allExtra.length,
-          },
-        });
-      }
-      const shuffledMain = shuffle(allMain);
-      const shuffledExtra = shuffle(allExtra);
+    if (extraRatioPercent != null) {
       let mainIndex = 0;
       let extraIndex = 0;
       const perPack: number[][] = [];
-      for (let k = 0; k < packSizes.length; k++) {
-        const extraCount = targetExtraByPack[k];
-        const mainCount = packSizes[k] - extraCount;
+      for (let k = 0; k < packCount; k++) {
+        const size = Math.min(packSize, draftedCount - k * packSize);
+        const extraCount = extraForPack(size, extraRatioPercent);
+        const mainCount = size - extraCount;
         perPack.push(shuffle([
-          ...shuffledMain.slice(mainIndex, mainIndex + mainCount),
-          ...shuffledExtra.slice(extraIndex, extraIndex + extraCount),
+          ...allMain.slice(mainIndex, mainIndex + mainCount),
+          ...allExtra.slice(extraIndex, extraIndex + extraCount),
         ]));
         mainIndex += mainCount;
         extraIndex += extraCount;
       }
       codes = perPack.flat();
-      discardedPoolCodes = [...shuffledMain.slice(mainIndex), ...shuffledExtra.slice(extraIndex)];
+      discardedPoolCodes = [...allMain.slice(mainIndex), ...allExtra.slice(extraIndex)];
     } else {
-      const draftedCount = Math.min(poolCodes.length, packSize * packCount);
-      const idealExtra = Math.round(draftedCount * (allExtra.length / Math.max(1, poolCodes.length)));
-      const draftedExtraCount = Math.max(
-        Math.max(0, draftedCount - allMain.length),
-        Math.min(allExtra.length, idealExtra),
-      );
-      const draftedMainCount = draftedCount - draftedExtraCount;
+      const { requiredMain: draftedMainCount, requiredExtra: draftedExtraCount } = pool.required;
       const draftedMain = allMain.slice(0, draftedMainCount);
       const draftedExtra = allExtra.slice(0, draftedExtraCount);
       discardedPoolCodes = [...allMain.slice(draftedMainCount), ...allExtra.slice(draftedExtraCount)];
@@ -535,7 +481,7 @@ export class DraftService implements OnModuleInit, OnModuleDestroy {
     const entrants = draftPlayers(state);
     const n = entrants.length;
     if (n < 2) throw new Error('NOT_ENOUGH_PLAYERS');
-    const cfg = getConfig(state);
+    const cfg = getDraftConfig(state);
     const rawCfg = JSON.parse(state.configJson);
     const edison = cfg.draftFormat === 'edison_e3';
     const initial = this.initialSeats(state, edison);
@@ -543,7 +489,7 @@ export class DraftService implements OnModuleInit, OnModuleDestroy {
     const participants = seatsArr.map(p => p.playerId);
     const seatMap = Object.fromEntries(state.players.map(p => [p.playerId, -1]));
     participants.forEach((pid, seat) => { seatMap[pid] = seat; });
-    const poolCodes = this.pools.resolve(cfg.cardPool).slice();
+    const poolCodes = this.pools.resolve(cfg.cardPool);
     const { packs, droppedCards } = edison
       ? createEdisonPacks(poolCodes, n, this.cards, cfg.dropPublic === true)
       : this.standardPacks(cfg, rawCfg, n, poolCodes);

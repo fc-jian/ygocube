@@ -5,10 +5,10 @@ import { forgetGameRoom, readGameValue, rememberGameRoom, writeGameValue } from 
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { DG_DEFAULT_ROUND_SECONDS, type DgActionRequest, type DgRoomView, type DgSession } from '@ygocube/shared';
-import { GuessFrame, useGuessLanguage } from '@/components/guess/GuessFrame';
+import { GuessFrame } from '@/components/guess/GuessFrame';
 import { RoomRoster } from '@/components/RoomRoster';
 import { useGuessPolling } from '@/components/guess/guess-client';
-import { fillText, guessText, type GuessLanguage } from '@/components/guess/guess-text';
+import { fillText, guessText } from '@/components/guess/guess-text';
 import { ApiError } from '@/lib/api';
 import { DgRelay } from './DgRelay';
 import { DgTurn } from './DgTurn';
@@ -16,7 +16,7 @@ import { DG_PATH, dgError, dgRequest, dgSessionKey } from './dg-client';
 import { dgText } from './dg-text';
 
 export function DgRoom({ roomId }: { roomId: string }) {
-  const { language, changeLanguage, text } = useGuessLanguage();
+  const text = guessText;
   const [token, setToken] = useState<string | null | undefined>(undefined);
   const [seatEnded, setSeatEnded] = useState(false);
   useEffect(() => {
@@ -31,24 +31,23 @@ export function DgRoom({ roomId }: { roomId: string }) {
   }, [roomId]);
 
   return (
-    <GuessFrame language={language} changeLanguage={changeLanguage} lobby={{ href: DG_PATH, label: text.lobby }}>
+    <GuessFrame lobby={{ href: DG_PATH, label: text.lobby }}>
       {token === null && seatEnded && <p className="guess-muted" role="status">{text.seatEnded}</p>}
       {token === undefined ? <p className="guess-muted">{text.loading}</p>
         : <DgRoomSession key={token ?? 'spectator'} roomId={roomId} token={token}
-            updateToken={updateToken} language={language} />}
+            updateToken={updateToken} />}
     </GuessFrame>
   );
 }
 
-function DgRoomSession({ roomId, token, updateToken, language }: {
+function DgRoomSession({ roomId, token, updateToken }: {
   roomId: string;
   token: string | null;
   updateToken: (value: string | null, ended?: boolean) => void;
-  language: GuessLanguage;
 }) {
   const router = useRouter();
-  const text = dgText[language];
-  const shared = guessText[language];
+  const text = dgText;
+  const shared = guessText;
   const path = `/rooms/${roomId}`;
   const [snapshot, setSnapshot] = useState<{ room: DgRoomView; receivedAt: number } | null>(null);
   const [loadError, setLoadError] = useState<unknown>(null);
@@ -157,7 +156,7 @@ function DgRoomSession({ roomId, token, updateToken, language }: {
     <>
       <header className="guess-room-head">
         <div className="min-w-0">
-          <p className="guess-kicker">Draw &amp; Guess <span>{room.roomId}</span></p>
+          <p className="guess-kicker">你画我猜 <span>{room.roomId}</span></p>
           <h1>{room.name}</h1>
           <p className="guess-muted break-words">
             {room.poolId === 0 ? shared.fullPool : room.poolName} · {isRelay ? text.relay.mode : text.classic} · {settings}
@@ -192,8 +191,8 @@ function DgRoomSession({ roomId, token, updateToken, language }: {
           <RoomRoster room={room} players={room.players} text={shared} viewerId={room.viewerId} busy={busy} onManage={run} />
         </details>}
       {room.turn && <DgTurn room={room} turn={room.turn} receivedAt={snapshot.receivedAt}
-        token={token} language={language} busy={busy} run={run} />}
-      {room.relay && <DgRelay room={room} receivedAt={snapshot.receivedAt} token={token} language={language} busy={busy} run={run} />}
+        token={token} busy={busy} run={run} />}
+      {room.relay && <DgRelay room={room} receivedAt={snapshot.receivedAt} token={token} busy={busy} run={run} />}
       {room.phase === 'finished' && !room.turn && !room.relay && <p className="guess-muted">{text.lobbyClosed}</p>}
     </>
   );

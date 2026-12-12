@@ -7,17 +7,17 @@ import { FormEvent, useState } from 'react';
 import type { GuessPoolCreateRequest, GuessPoolSummary } from '@ygocube/shared';
 import { GuessCards } from './GuessCards';
 import { GuessPoolCardVote, GuessPoolProposalsPanel } from './GuessPoolVotes';
-import { GuessFrame, useGuessLanguage } from './GuessFrame';
+import { GuessFrame } from './GuessFrame';
 import { GUESS_PATH, guessError, guessRequest, useGuessResource } from './guess-client';
-import { fillText } from './guess-text';
+import { guessText, fillText } from './guess-text';
 
 const POOL_PATH = `${GUESS_PATH}/pools`;
 
 export function GuessPoolDirectory() {
-  const { language, changeLanguage, text } = useGuessLanguage();
+  const text = guessText;
   const { data, error } = useGuessResource<GuessPoolSummary[]>('/pools');
   return (
-    <GuessFrame language={language} changeLanguage={changeLanguage}>
+    <GuessFrame>
       <header className="guess-room-head">
         <h1>{text.pools}</h1>
         <Link className="guess-primary" href={`${POOL_PATH}/new`}>{text.createPool}</Link>
@@ -31,7 +31,7 @@ export function GuessPoolDirectory() {
               <strong className="min-w-0 truncate">
                 {pool.poolId === 0 ? text.fullPool : pool.name}{pool.isDefault && ` (${text.defaultPool})`}
               </strong>
-              <span className="guess-pill">{fillText(text.cardCount, { count: pool.cardCount.toLocaleString(language) })}</span>
+              <span className="guess-pill">{fillText(text.cardCount, { count: pool.cardCount.toLocaleString('zh-CN') })}</span>
             </Link>
           </li>
         ))}
@@ -42,7 +42,7 @@ export function GuessPoolDirectory() {
 
 export function GuessPoolCreator() {
   const router = useRouter();
-  const { language, changeLanguage, text } = useGuessLanguage();
+  const text = guessText;
   const [name, setName] = useState('');
   const [adminToken, setAdminToken] = useState('');
   const [codesText, setCodesText] = useState('');
@@ -71,7 +71,7 @@ export function GuessPoolCreator() {
   }
 
   return (
-    <GuessFrame language={language} changeLanguage={changeLanguage}>
+    <GuessFrame>
       <header className="guess-room-head"><h1>{text.createPool}</h1></header>
       <section className="guess-panel max-w-3xl">
         <form id="guess-create-pool" className="guess-fields" onSubmit={create}>
@@ -85,7 +85,7 @@ export function GuessPoolCreator() {
             <span className="guess-muted" id="guess-code-hint">{text.poolHint} {text.codeHint}</span>
           </label>
         </form>
-        <GuessCards text={text} language={language} path="/cards" selected={codes} mode="add"
+        <GuessCards text={text} path="/cards" selected={codes} mode="add"
           choose={(card) => setCodesText((value) => `${value.trim()} ${card.code}`.trim())} />
         {invalid && <p className="guess-error" role="alert">{text.errors.GUESS_INVALID_POOL}</p>}
         {error != null && <p className="guess-error" role="alert">{guessError(error, text)}</p>}
@@ -96,23 +96,23 @@ export function GuessPoolCreator() {
 }
 
 export function GuessPoolDetail({ poolId }: { poolId: number }) {
-  const { language, changeLanguage, text } = useGuessLanguage();
+  const text = guessText;
   const path = `/pools/${poolId}`;
   const { data, error } = useGuessResource<GuessPoolSummary>(path);
   return (
-    <GuessFrame language={language} changeLanguage={changeLanguage}>
+    <GuessFrame>
       <header className="guess-room-head">
         <h1>{data ? data.poolId === 0 ? text.fullPool : data.name : text.pools}</h1>
         {data && <div className="guess-inline">
-          <span className="guess-pill">{fillText(text.cardCount, { count: data.cardCount.toLocaleString(language) })}</span>
+          <span className="guess-pill">{fillText(text.cardCount, { count: data.cardCount.toLocaleString('zh-CN') })}</span>
           <a className="guess-secondary" href={`${API_BASE}${GUESS_PATH}${path}/export.csv`} title={text.downloadPoolCsvHelp} download>{text.downloadPoolCsv}</a>
         </div>}
       </header>
       {error != null && <p className="guess-error" role="alert">{guessError(error, text)}</p>}
       {!data && error == null && <p className="guess-muted" role="status">{text.loading}</p>}
       {data && <section className="guess-panel max-w-3xl">
-        <GuessPoolProposalsPanel key={poolId} poolId={poolId} text={text} language={language} />
-        <GuessCards text={text} language={language} path={`${path}/cards`} mode="browse" helpOnHover voteSorting searchMode={data.browseOnly ? 'name' : 'full'}
+        <GuessPoolProposalsPanel key={poolId} poolId={poolId} text={text} />
+        <GuessCards text={text} path={`${path}/cards`} mode="browse" helpOnHover voteSorting searchMode={data.browseOnly ? 'name' : 'full'}
           renderCardActions={(card, refresh) => <GuessPoolCardVote key={`${poolId}:${card.code}`} poolId={poolId} card={card} text={text} onChanged={refresh} />} />
       </section>}
     </GuessFrame>

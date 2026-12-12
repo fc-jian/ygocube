@@ -41,13 +41,14 @@ function DraftSession({ tid, pid }: { tid: string; pid: string }) {
   const [poolSearch, setPoolSearch] = useState('');
   const [poolResults, setPoolResults] = useState<CardInfo[]>([]);
   const [cardSortMode, setCardSortMode] = useState<PickSortMode>('default');
+  const picking = useRef(false);
   const [draftConfirmBusy, setDraftConfirmBusy] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
-        const info = await api<{ authRequired: boolean; players: { playerId: string }[] }>(`/t/${tidPath}`, { identity: null });
+        const info = await api<{ authRequired: boolean; players: { playerId: string }[] }>(`/t/${tidPath}`, { identity: null, timeoutMs: 6000 });
         if (!cancelled) {
           if (!info.players?.some((p) => p.playerId === pid)) {
             setNotJoined(true);
@@ -62,7 +63,7 @@ function DraftSession({ tid, pid }: { tid: string; pid: string }) {
           }
         }
       } catch {
-        if (!cancelled) setError('比赛不存在');
+        if (!cancelled) setError('无法读取比赛，请检查网络和比赛编号。');
       }
     })();
     return () => {
@@ -73,7 +74,7 @@ function DraftSession({ tid, pid }: { tid: string; pid: string }) {
   const refresh = useCoalescedRefresh(useCallback(async ({ signal, isCurrent }) => {
     if (!identity) return;
     try {
-      const raw = await api<unknown>(`/t/${tidPath}/state`, { identity, signal });
+      const raw = await api<unknown>(`/t/${tidPath}/state`, { identity, signal, timeoutMs: 4000 });
       if (!isCurrent()) return;
       if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('INVALID_STATE_RESPONSE');
       const s = raw as DraftState;
@@ -103,7 +104,7 @@ function DraftSession({ tid, pid }: { tid: string; pid: string }) {
         ...(alternativeCode !== null ? [alternativeCode] : []),
       ]);
       if (codes.size) {
-        const cards = await fetchCardMetadata(`/t/${tidPath}/cards`, [...codes], identity);
+        const cards = await fetchCardMetadata(`/t/${tidPath}/cards`, [...codes], identity, undefined, { signal, timeoutMs: 4000 });
         const map: Record<number, CardInfo> = {};
         for (const c of cards) map[c.code] = c;
         if (isCurrent()) setCardMap((m) => ({ ...m, ...map }));
@@ -172,11 +173,12 @@ function DraftSession({ tid, pid }: { tid: string; pid: string }) {
     if (!identity || draftConfirmBusy) return;
     setDraftConfirmBusy(true);
     try {
-      await api(`/t/${tidPath}/player/draft-confirm`, { method: 'POST', identity });
+      await api(`/t/${tidPath}/player/draft-confirm`, { method: 'POST', timeoutMs: 6000, identity });
       setError('');
       await load();
     } catch (e: any) {
-      setError(readableApiError(e, '确认开始选牌失败'));
+      setError(readableApiError(e, '确认状态未知，正在重新读取比赛。'));
+      await load();
       throw e;
     } finally {
       setDraftConfirmBusy(false);
@@ -204,24 +206,17 @@ function DraftSession({ tid, pid }: { tid: string; pid: string }) {
     if (!identity || (!startConfirmationPending && !registrationReady)) return;
     let busy = false;
     const poll = async () => {
-      if (busy || document.visibilityState === 'hidden') return;
+      if (busy || !navigator.onLine || document.visibilityState === 'hidden') return;
       busy = true;
       try {
-        setError('');
-      await load();
+        await load();
       } finally {
         busy = false;
       }
     };
     const timer = window.setInterval(() => void poll(), 5_000);
-    const onVisibilityChange = () => {
-      if (document.visibilityState === 'visible') void poll();
-    };
-    document.addEventListener('visibilitychange', onVisibilityChange);
-    return () => {
-      window.clearInterval(timer);
-      document.removeEventListener('visibilitychange', onVisibilityChange);
-    };
+    // useTournamentStream also refreshes on visibility and online events.
+    return () => window.clearInterval(timer);
   }, [identity, load, registrationReady, startConfirmationPending]);
 
   // 未开始选牌时：加载 drop 前卡池 + 全部卡牌元数据，供浏览/搜索（标记是否在池中）
@@ -276,12 +271,12 @@ function DraftSession({ tid, pid }: { tid: string; pid: string }) {
     }
   };
 
-  const { connected } = useTournamentStream(tid, identity, useCallback((event: string) => {
+  const { connected, isOffline } = useTournamentStream(tid, identity, useCallback((event: string) => {
     if (event === 'reconnect' || event === 'auth-required' || event === 'pack' || event === 'pick' || event === 'pause' || event === 'phase' || event === 'deck' || event === 'notice') void load();
   }, [load]));
 
   // 倒计时归零时立即刷新（超时自动选牌可能已发生）。
-  const now = useNowTick(true);
+  const now = useNowTick(!!state?.pack?.deadlineAt, state?.serverNow);
   const confirmationSecondsLeft = useConfirmationSeconds(state?.draftStartConfirmation);
   const secondsLeft = state?.pack?.deadlineAt ? Math.max(0, Math.ceil((new Date(state.pack.deadlineAt).getTime() - now) / 1000)) : null;
   const wasMyTurn = useRef(false);
@@ -299,8 +294,9 @@ function DraftSession({ tid, pid }: { tid: string; pid: string }) {
     onPoll: load,
   });
 
-  const handGuard = state?.pack?.draftRound ? { pack_index: state.pack.index, cards_left: state.pack.cardsLeft } : {};
+  const handGuard = state?.pack ? { pack_index: state.pack.index, cards_left: state.pack.cardsLeft } : {};
   const pick = async (code: number, targetZone?: 'main' | 'extra' | 'side', extraCard?: number) => {
+    if (isOffline || picking.current || !state?.pack?.isMyTurn) return;
     // 拖拽到指定区域时校验类型（与 ygopro 一致：主卡组不收额外卡，额外区只收额外卡）
     if (targetZone && cardMap[code]) {
       const extra = !!(cardMap[code].type & 0x4802040);
@@ -313,25 +309,28 @@ function DraftSession({ tid, pid }: { tid: string; pid: string }) {
         return;
       }
     }
+    picking.current = true;
     try {
-      await api(`/t/${tidPath}/pick`, { method: 'POST', body: { card_code: code, target_zone: targetZone, extra_card_code: extraCard, ...handGuard }, identity });
+      await api(`/t/${tidPath}/pick`, { method: 'POST', timeoutMs: 6000, body: { card_code: code, target_zone: targetZone, extra_card_code: extraCard, ...handGuard }, identity });
       setError('');
       await load();
     } catch (e: any) {
-      setError(e.code === 'NOT_YOUR_TURN' ? '当前没有可选择的牌堆（等待传递）' : (e.code === 'CARD_NOT_AVAILABLE' ? '该卡已被选走' : readableApiError(e, '选牌失败')));
+      setError(readableApiError(e, '选牌结果未知，请核对最新牌堆。'));
+      // The server may have committed before the response was lost.
+      await load();
+    } finally {
+      picking.current = false;
     }
   };
 
   const setAlternative = async (code: number) => {
-    const previous = state?.pickAlternative ?? null;
+    if (isOffline) return;
     if (!state?.pack?.requiresPair) setState((current) => current ? { ...current, pickAlternative: code } : current);
     try {
-      await api(`/t/${tidPath}/pick/alternative`, { method: 'POST', body: { card_code: code, ...handGuard }, identity });
+      await api(`/t/${tidPath}/pick/alternative`, { method: 'POST', timeoutMs: 6000, body: { card_code: code, ...handGuard }, identity });
       if (state?.pack?.requiresPair) await load();
     } catch (e: any) {
-      // The card may have been passed/selected between the click and request;
-      // keep the normal pick flow usable while surfacing other failures.
-      setState((current) => current ? { ...current, pickAlternative: previous } : current);
+      await load();
       if (e.code !== 'CARD_NOT_AVAILABLE' && e.code !== 'NOT_YOUR_TURN') setError(readableApiError(e, '添加卡片失败'));
     }
   };
@@ -378,7 +377,7 @@ function DraftSession({ tid, pid }: { tid: string; pid: string }) {
         </a>
       </main>
     );
-  if (error && !state) return <main className="p-8 text-red-300">{error}</main>;
+  if (error && !state) return <main className="p-8 text-red-300" role="alert">{error}<button className="ml-3 underline" onClick={() => location.reload()}>重新加载</button></main>;
   if (!state || !identity) return <main className="p-8 text-slate-400">加载中…</main>;
 
   const deck = state.deck ?? { main: [], extra: [], side: [], lockedAt: null };
@@ -400,7 +399,9 @@ function DraftSession({ tid, pid }: { tid: string; pid: string }) {
 
   return (
     <main className="flex min-h-screen flex-col md:h-screen">
+      {isOffline && <p role="status" className="bg-amber-950 px-4 py-2 text-center text-sm text-amber-100">网络已断开，恢复连接后将自动同步比赛进度。</p>}
       <TopBar
+        now={now}
         state={state}
         confirmationSecondsLeft={confirmationSecondsLeft}
         pid={pid}
@@ -459,7 +460,8 @@ function DraftSession({ tid, pid }: { tid: string; pid: string }) {
           </div>
           <div className="order-first min-h-0 md:order-none md:flex-1">
             <PackZone
-              key={state.pack?.draftRound ? `${state.pack.index}-${state.pack.cardsLeft}` : 'standard'}
+              key={state.pack ? `${state.pack.index}-${state.pack.cardsLeft}` : 'waiting'}
+              now={now}
               pack={state.pack}
               cardMap={cardMap}
               droppedCards={state.droppedCards}
@@ -484,7 +486,7 @@ function DraftSession({ tid, pid }: { tid: string; pid: string }) {
           searchResults={poolResults}
           onSearchQuery={setPoolSearch}
           onSearch={() => void searchPool()}
-          heading={`卡池预览（drop 前，共 ${poolCodes.length} 张）—— 选牌尚未开始；请点击顶部“准备”按钮确认参加，点击“玩家”可查看报名与准备情况`}
+          heading={`卡池预览（随机移除前，共 ${poolCodes.length} 张）—— 选牌尚未开始；请点击顶部“准备”按钮确认参加，点击“玩家”可查看报名与准备情况`}
           sortMode={cardSortMode}
           onSortModeChange={setCardSortMode}
           poolId={poolId}

@@ -155,8 +155,8 @@ const API_ERROR_MESSAGES: Record<string, string> = {
   CARD_NOT_AVAILABLE: '这张卡已被选走，请刷新后重试',
   CARD_NOT_IN_POOL: '这张卡不在当前卡池中',
   CARD_NOT_IN_ZONE: '这张卡不在指定区域',
-  PLAYER_CONNECTED: '该 ID 仍在线，请先断开原会话 / Player is still connected',
-  PLAYER_ID_EXISTS: '该 ID 已登记，请使用重连 / Use reconnect for this ID',
+  PLAYER_CONNECTED: '该 ID 仍在线，请先断开原会话',
+  PLAYER_ID_EXISTS: '该 ID 已登记，请使用重连',
   WRONG_ZONE: '该类型卡不能放入此区域',
   FROZEN: '比赛已暂停，请等待管理员恢复',
   PAUSED: '比赛已暂停，请等待管理员恢复',
@@ -184,6 +184,23 @@ const API_ERROR_MESSAGES: Record<string, string> = {
   BAD_EXTRA_RATIO: '额外卡比例必须是 0 到 100 的整数',
   BAD_RESERVE_SECONDS: '保留时间必须是有效的正数',
   BAD_SMALL_WORLD_INPUT: '小世界分析输入格式不正确',
+  DUEL_DISABLED: '当前服务器未开放网页对战',
+  AUTH_TIMEOUT: '身份验证超时，请重新连接',
+  HOST_CLOSED: '对战房间已关闭',
+  HOST_UNAVAILABLE: '对战服务器暂时不可用',
+  INVALID_ACTION: '操作无效，请重新选择',
+  INVALID_DECK: '卡组不符合当前房间规则',
+  PRIVATE_FRAME: '当前身份无法查看此对局内容',
+  PROTOCOL_ERROR: '对战数据异常，请重新连接',
+  RATE_LIMIT: '操作过于频繁，请稍后重试',
+  READ_ONLY: '当前为只读模式',
+  SESSION_LIMIT: '当前对战连接数已达上限',
+  SESSION_REVOKED: '本次登录已失效，请重新进入房间',
+  SLOW_CLIENT: '网络响应较慢，请重新连接',
+  STALE_ACTION: '对局状态已变化，请重新选择',
+  TAKEN_OVER: '该玩家已在其他页面连接',
+  UPSTREAM_BUSY: '对战服务器繁忙，请稍后重试',
+  WATCH_UNAVAILABLE: '当前对局暂时无法观战',
   BOT_DISABLED: '机器人对战暂未开放',
   BOT_BUSY: '机器人繁忙，请稍后再试',
   BOT_FAILED: '机器人启动失败，请重新建房',
@@ -220,6 +237,13 @@ export function readableApiError(error: unknown, fallback = '操作失败，请�
   return API_ERROR_MESSAGES[code] ?? fallback;
 }
 
+// Duel transport errors, local prompts and server messages share a display area.
+// Keep the original code in state for session recovery and missing-room handling.
+export function readableDuelMessage(message: string): string {
+  if (!message || /[\u4e00-\u9fff]/.test(message)) return message;
+  return readableApiError({ code: message }, '操作失败，请检查连接后重试');
+}
+
 let manualIdentity: Identity | null = null;
 export function setManualIdentity(id: Identity | null): void {
   manualIdentity = id;
@@ -239,7 +263,7 @@ export function identityHeaders(id: Identity | null): Record<string, string> {
 
 export async function api<T = any>(
   path: string,
-  opts: { method?: string; body?: unknown; identity?: Identity | null; createUsername?: string; createToken?: string; adminToken?: string; authorization?: string; signal?: AbortSignal } = {},
+  opts: { method?: string; body?: unknown; identity?: Identity | null; createUsername?: string; createToken?: string; adminToken?: string; authorization?: string; signal?: AbortSignal; timeoutMs?: number } = {},
 ): Promise<T> {
   const id = opts.identity !== undefined ? opts.identity : manualIdentity ?? readIdentity();
   const headers = identityHeaders(id);
@@ -247,23 +271,42 @@ export async function api<T = any>(
   if (opts.createToken) headers['X-Create-Token'] = encodeURIComponent(opts.createToken);
   if (opts.adminToken) headers['X-Admin-Token'] = encodeURIComponent(opts.adminToken);
   if (opts.authorization) headers.Authorization = opts.authorization;
-  const res = await fetch(`${API_BASE}${path}`, {
-    method: opts.method ?? 'GET',
-    headers,
-    credentials: 'same-origin',
-    body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
-    signal: opts.signal,
-  });
-  let data: any = null;
+  // Bound both the response headers and body. An interrupted write has an
+  // unknown outcome, so callers reconcile it with a read instead of retrying.
+  const controller = opts.timeoutMs ? new AbortController() : undefined;
+  const abort = () => controller?.abort();
+  const timer = controller && setTimeout(abort, opts.timeoutMs);
+  if (controller) {
+    if (opts.signal?.aborted) abort();
+    else opts.signal?.addEventListener('abort', abort, { once: true });
+    if (typeof window !== 'undefined') window.addEventListener('offline', abort);
+  }
   try {
-    data = await res.json();
-  } catch {
-    data = null;
+    const res = await fetch(`${API_BASE}${path}`, {
+      method: opts.method ?? 'GET',
+      headers,
+      credentials: 'same-origin',
+      body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+      signal: controller?.signal ?? opts.signal,
+    });
+    let data: any = null;
+    try {
+      data = await res.json();
+    } catch (error) {
+      if (controller?.signal.aborted || opts.signal?.aborted) throw error;
+      data = null;
+    }
+    if (!res.ok) {
+      throw new ApiError(res.status, data?.code ?? 'HTTP_ERROR', data?.details);
+    }
+    return data as T;
+  } finally {
+    if (controller) {
+      clearTimeout(timer);
+      opts.signal?.removeEventListener('abort', abort);
+      if (typeof window !== 'undefined') window.removeEventListener('offline', abort);
+    }
   }
-  if (!res.ok) {
-    throw new ApiError(res.status, data?.code ?? 'HTTP_ERROR', data?.details);
-  }
-  return data as T;
 }
 
 // authenticated file download (e.g. ydk export) — plain <a href> would lack the identity headers

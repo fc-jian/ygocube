@@ -69,6 +69,8 @@ swissRoundCount, playoffSize
 规则卡名通常合计最多 3 张；自定义 `maxCopies` 大于 3 时沿用该值作为合计上限。
 未使用区逐个精确编号显示当前还能加入的份数。多个编号可竞争同一剩余名额，
 玩家实际加入一张后才消耗名额。
+历史配置仅指定 `packSizeMultiple` 时，报名页和管理台按在赛人数乘以该倍数返回有效的 `config.packSize`，未报名时按人数上限预估。该值不写回原始配置，发牌时按实际人数重新计算。
+
 创建时默认生成 `4×玩家数` 个牌堆（卡池不足时按完整堆数减少轮数），并按人数写入推荐赛制：
 3--8 人为瑞士 3 轮无淘汰（2 人因无法安排三轮不重复对手而推荐单循环），9--16 瑞士 4 轮 Top 4，17+ 瑞士
 `ceil(log2(n))+1` 轮 Top 8。首场对局生成后赛制锁定。
@@ -101,7 +103,7 @@ swissRoundCount, playoffSize
 本人队首的 `pack` 在此模式返回 `draftRound`（1 至 3）和 `requiresPair`。
 双选时 `POST /t/:tid/pick` 同时传主卡 `card_code` 和额外卡 `extra_card_code`。
 服务器原子记录两张抓牌、结算一次计时并传包一次。单抓沿用 `card_code`。
-选牌和预选可附 `pack_index` 与 `cards_left`，只对该包的当前手生效。
+选牌和预选可附 `pack_index` 与 `cards_left`，只对该包的当前手生效。Web 端对所有轮抽形式都带上这两个值，写入结果不明时重新读取本人状态，不自动重发。
 双选时预选按主卡、额外卡分别保留最新选择，本人状态返回 `pickAlternative` 和
 `pickAlternativePartner`；超时按类别分别采用预选或现有抓位规则补齐。
 双选的两张卡共享同一手的抓位，统计时都使用这手开始时的张序。回溯至该次
@@ -113,26 +115,26 @@ swissRoundCount, playoffSize
 | --- | --- |
 | `GET /health` | 公共健康检查 |
 | `GET /tournaments` | 公共比赛简表 |
-| `GET /pools` | 公共卡池名称/数量/`isDefault` 和合法池的 `url`，不含 code |
+| `GET /pools` | 公共卡池名称/数量/`isDefault` 和合法池的 `url`，另有 `composition: { main, extra, unavailable }`。按入池份数统计可用主卡、额外卡与失效卡，Edison 保留副本，候选池排除在外。旧服务可省略。前端用共享组包逻辑预检，响应不含卡号或牌序 |
 | `GET /pools/:name` | 公共卡池元数据与有序 exact code 列表，保留实体副本，包含 `candidateCount/candidateUrl`。`cardRevision` 是卡牌资料及该池抓位统计的不透明版本。版本相同时只需补取新出现的编号，版本变化时重新取卡牌详情。旧服务未返回版本时仍可完整刷新。name 必须匹配 `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$` |
 | `GET /pools/:name/cards?q=&codes=` | 公共卡牌元数据、卡池内状态和该池 exact-code 抓位统计 |
 | `GET /pools/:name/candidate` | 公开读取绑定候选池的 exact code 列表与数量 |
 | `GET /pools/:name/candidate/cards?q=&codes=` | 候选池卡牌元数据；`poolStatus` 为 `not_in_pool/in_pool/in_candidate` |
 | `POST /pools/:name/candidate/cards` | 需要任意有效玩家三要素；`{codes:number[]}` 只追加候选卡，不提供删除/替换 |
-| `GET /meta` | 公共 srvpro `host/gamePort` |
+| `GET /meta` | 公开返回 `srvpro.host/gamePort`、`webDuel.enabled`、`cardPoolUpdatedAt` 和 `cardPoolVersion`。版本为按读取顺序连接各 CDB 的 SHA-256 十六进制摘要，再取 SHA-256 的前 12 位十六进制。每个版本首次成功载入时记录主卡库和扩展卡库（顶层 `expansions/*.cdb`）中最新的文件修改时间，使用 ISO 8601 UTC 字符串。同一实例重复部署相同内容、恢复旧版本时沿用该版本的时间。完整摘要和首次导入时间仅保存在本机数据库。仅有缓存、合成卡库或时间不可用时为 `null`。旧服务可能省略此字段。前端按北京时间展示，不使用进程启动、网页构建、卡名映射或自定义卡池编辑时间代替。 |
 | `GET /t/:tid` | 阶段、配置摘要、玩家、`authRequired` |
 | `POST /t/:tid/join` | 报名 `{player_id,display_name}`，返回一次性 token |
 | `POST /t/:tid/player/name` | 报名阶段由本人修改 `{display_name}`；需要玩家身份，记录 `player_rename` 事件 |
 | `POST /t/:tid/player/ready` | 报名阶段由本人设置 `{ready:true|false}`；记录 `player_ready` 事件，准备状态对所有报名玩家公开 |
 | `POST /t/:tid/player/draft-confirm`（`/confirm-draft`、`/start-draft-confirm` 兼容别名） | 管理员发起开始选牌后，由本人在 60 秒内确认；最后一名玩家确认时原子生成牌堆并进入 drafting，超时则取消且不产生牌堆 |
 | `POST /t/:tid/player/withdraw`（`/player/leave` 兼容别名） | 仅报名阶段由本人退出；记录 `player_remove` 事件、释放名额并清除本人报名投影；选牌开始后返回 `WRONG_PHASE` |
-| `GET /t/:tid/state` | 当前玩家视角完整状态（牌堆、队列、reserve、构筑、当前对局）。构筑阶段的 `deckIssues` 按锁定规则返回本人的区域张数缺口、放错区域的卡及副本违规卡号。开始选牌确认窗口的 `draftStartConfirmation.serverNow` 为响应时的服务端 Unix 毫秒，供玩家页和管理台按单调时钟显示倒计时，由服务器判定确认是否逾期 |
+| `GET /t/:tid/state` | 当前玩家视角完整状态（牌堆、队列、reserve、构筑、当前对局）。`serverNow` 为本次状态响应的服务端 Unix 毫秒，供选牌、保留时间和构筑倒计时校准，旧服务可省略。构筑阶段的 `deckIssues` 按锁定规则返回本人的区域张数缺口、放错区域的卡及副本违规卡号。开始选牌确认窗口的 `draftStartConfirmation.serverNow` 为响应时的服务端 Unix 毫秒，供玩家页和管理台按单调时钟显示倒计时，由服务器判定确认是否逾期 |
 | `GET /t/:tid/draft-review` | 仅完赛后向经鉴权的参赛本人返回 `{hands,names}`。每手提供原牌堆编号、当时剩余卡号（保留重复）、本人选择及是否超时自动选。Edison 同手双选合并。按事件顺序还原，管理员后续移除玩家不会改变先前的可选牌。未完赛返回 409。复盘按需读取，不通过 SSE 广播 |
 | `GET /t/:tid/pool` | 当前比赛 drop 前卡池（需玩家鉴权） |
 | `GET /t/:tid/cards?q=` / `?codes=` | 卡牌元数据/效果文本搜索或批量读取；`q` 按空白拆分为 AND 关键字，无隐含 30/50 条上限，结果按卡名命中数量及关键字顺序优先 |
 | `GET /t/:tid/cards/status?codes=` | drafting 按玩家视角返回 `not_in_pool/dropped/picked/seen/unknown`；deckbuilding 及之后返回全局 `not_in_pool/dropped/picked/other_picked`；返回 exact 请求 code |
-| `POST /t/:tid/pick` | `{card_code,target_zone?}`，passing 队首选牌 |
-| `POST /t/:tid/pick/alternative` | `{card_code}`，记录本人最后点击的候选牌，超时自动选择优先使用 |
+| `POST /t/:tid/pick` | `{card_code,target_zone?,extra_card_code?,pack_index?,cards_left?}`，passing 队首选牌。牌堆编号和剩余张数需成对提供 |
+| `POST /t/:tid/pick/alternative` | `{card_code,pack_index?,cards_left?}`，记录本人最后点击的候选牌，超时自动选择优先使用 |
 | `POST /t/:tid/pause` | 已废弃，返回 `410 PAUSE_VOTING_REMOVED`；玩家不能暂停/投票/恢复 |
 | `POST /t/:tid/deck/move` | `{card_code,from,to,index?,from_index?}`，`to=pool` 可移出构筑 |
 | `POST /t/:tid/deck/sort` | YGOPro `deck_sort_lv` 逻辑，显式整理 main/extra/side |
@@ -182,7 +184,7 @@ swissRoundCount, playoffSize
 | --- | --- |
 | `POST /admin/t/:tid/state` | 空请求体沿用完整比赛管理视图。控制台轮询发送 `{view:"summary"}`，返回比赛设置、玩家、计时、对阵及冲突、`pickSummary`（各座位选牌数和 `lockedAt`）、`packSummary`（各堆编号、张数）、`lastEventSeq` 及 `canResumeDraft`（构筑期尚有可继续的选牌进度）。摘要省略牌堆顺序、弃牌、选牌记录、完整卡组和房间密码。事件列表在展开时间线时读取。`matchTableConflicts` 仅含当前比赛在对局表中桌号重复的记录，每条含 `id, round, tableNo, playerA, playerB, resultA, resultB`。管理台按轮次和桌号分组。重复桌号只能通过已有离线流程修正 |
 | `GET /admin/t/:tid/draft-history?pack=0` 或 `?player=<id>` | 仅本场管理员可读。必须二选一：按零基牌堆编号返回该堆的原始顺序和选择记录；按精确玩家 ID 仅返回该玩家的选择记录。键为 `{pack?,picks}`。非法筛选返回 400，目标不存在返回 404 |
-| `POST /admin/t/:tid/start_draft` | 发起 60 秒全员确认窗口；按发起时仍在赛的报名玩家固定确认名单，仅全员确认后才发牌。开赛前退赛者保留记录，不占轮抽座位；开赛后退赛沿用既有轮抽顺序。恢复报名限开赛之前或已占轮抽座位且未编排对局的玩家。窗口内重复请求幂等 |
+| `POST /admin/t/:tid/start_draft` | 发起 60 秒全员确认窗口前，按实际在赛人数与卡池预检，失败不写确认事件。`INSUFFICIENT_PACK_RATIO` 的 `details` 另含 `missingMain` 与 `missingExtra`，`BAD_POOL_IMPORT` 表示存在失效卡。最后一人确认时在发牌事务内按最新卡池再次校验。按发起时仍在赛的报名玩家固定确认名单，仅全员确认后才发牌。开赛前退赛者保留记录，不占轮抽座位；开赛后退赛沿用既有轮抽顺序。恢复报名限开赛之前或已占轮抽座位且未编排对局的玩家。窗口内重复请求幂等 |
 | `POST /admin/t/:tid/phase` | 从构筑返回选牌时，传堆模式恢复队首或发出尚未分发的下一轮，串行模式恢复未选完的光标和截止时间；已选完返回 409 `DRAFT_COMPLETE`。进入 matches 时按实际整理规则预检在赛玩家。需确认时返回 `requires_confirmation, invalid_decks, preview_key`。每行含原有 `errors`、结构化 `issues`、整理后主卡缺口 `mainShortfall`、移入副卡和退回池的张数。缺口大于零将取消资格，其余自动整理。网页确认同时提交 `confirm_invalid_decks:true, preview_key`。若仍有异常且名单或处理结果变化，重新返回预览。全部恢复合规时直接进入对战。兼容仅传布尔值的旧调用 |
 | `PUT /admin/t/:tid/config` | 报名阶段修改配置 |
 | `PUT /admin/t/:tid/match-format` | 首场前设置/修改明确赛制 |

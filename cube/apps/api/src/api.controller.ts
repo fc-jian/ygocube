@@ -1,6 +1,6 @@
 import { Body, Controller, Get, GoneException, Header, Param, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
-import type { CardVisibilityStatus, PublicPoolPreview } from '@ygocube/shared';
+import type { CardVisibilityStatus, PublicMeta, PublicPoolPreview } from '@ygocube/shared';
 import { Response } from 'express';
 import { Access, AuthGuard, AuthedRequest, Identity, Public, safeSecretEqual } from './auth/auth.guard';
 import { TournamentsService } from './tournaments/tournaments.service';
@@ -488,8 +488,13 @@ export class ApiController {
   // 对局客户端连接信息（供玩家页展示：服务器地址/端口来自 config.yaml）
   @Public()
   @Get('meta')
-  meta() {
-    return { srvpro: { host: config.srvpro.host, gamePort: config.srvpro.gamePort }, webDuel: { enabled: config.webDuel.enabled } };
+  meta(): PublicMeta {
+    return {
+      srvpro: { host: config.srvpro.host, gamePort: config.srvpro.gamePort },
+      webDuel: { enabled: config.webDuel.enabled },
+      cardPoolUpdatedAt: this.cards.catalogUpdatedAt(),
+      cardPoolVersion: this.cards.catalogVersionId(),
+    };
   }
 
   @Public()

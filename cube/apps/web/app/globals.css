@@ -4,18 +4,18 @@
 
 :root {
   color-scheme: dark;
-  --yc-ink: #07130f;
-  --yc-felt: #12372c;
-  --yc-felt-bright: #1d5140;
+  --yc-ink: #060e1c;
+  --yc-felt: #112942;
+  --yc-felt-bright: #1d4269;
   --yc-gold: #e4bd54;
   --yc-gold-soft: #f6dda0;
-  --yc-line: rgba(128, 196, 165, 0.22);
+  --yc-line: rgba(130, 183, 245, 0.22);
   --yc-shadow: 0 24px 70px rgba(0, 0, 0, 0.32);
 }
 
 * {
   box-sizing: border-box;
-  scrollbar-color: rgba(212, 175, 55, 0.42) rgba(5, 20, 15, 0.42);
+  scrollbar-color: rgba(212, 175, 55, 0.42) rgba(5, 14, 29, 0.42);
   scrollbar-width: thin;
 }
 
@@ -29,9 +29,9 @@ body {
   min-height: 100vh;
   overflow-x: hidden;
   background:
-    radial-gradient(circle at 12% 4%, rgba(42, 126, 96, 0.2), transparent 34rem),
-    radial-gradient(circle at 88% 18%, rgba(212, 175, 55, 0.1), transparent 28rem),
-    linear-gradient(145deg, #071610 0%, #0a241a 48%, #06130f 100%);
+    radial-gradient(circle at 12% 4%, rgba(33, 115, 212, 0.2), transparent 34rem),
+    radial-gradient(circle at 88% 18%, rgba(48, 145, 242, 0.1), transparent 28rem),
+    linear-gradient(145deg, #071527 0%, #0a1c34 48%, #060e1c 100%);
   font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
   letter-spacing: 0.005em;
 }
@@ -51,8 +51,8 @@ body::before {
   left: -16rem;
   width: 42rem;
   height: 42rem;
-  border: 1px solid rgba(104, 205, 166, 0.08);
-  box-shadow: 0 0 0 5rem rgba(16, 75, 57, 0.035), 0 0 0 10rem rgba(16, 75, 57, 0.02);
+  border: 1px solid rgba(104, 164, 236, 0.08);
+  box-shadow: 0 0 0 5rem rgba(16, 82, 173, 0.035), 0 0 0 10rem rgba(16, 82, 173, 0.02);
 }
 
 body::after {
@@ -108,14 +108,14 @@ textarea:focus-visible {
 input,
 select,
 textarea {
-  border: 1px solid rgba(116, 180, 150, 0.18);
+  border: 1px solid rgba(116, 166, 224, 0.18);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.025), 0 5px 16px rgba(0, 0, 0, 0.12);
 }
 
 input:hover,
 select:hover,
 textarea:hover {
-  border-color: rgba(166, 217, 191, 0.32);
+  border-color: rgba(166, 201, 243, 0.32);
 }
 
 input:focus,
@@ -134,13 +134,13 @@ input[type='checkbox'] {
    like part of the same tabletop without forcing a JSX rewrite per page. */
 [class*='border-felt-edge'][class*='bg-felt'] {
   border-color: var(--yc-line);
-  background-image: linear-gradient(145deg, rgba(24, 65, 52, 0.94), rgba(12, 41, 31, 0.9));
+  background-image: linear-gradient(145deg, rgba(19, 49, 85, 0.94), rgba(12, 31, 54, 0.9));
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.035), 0 16px 45px rgba(0, 0, 0, 0.18);
 }
 
 header[class*='border-felt-edge'][class*='bg-felt'],
 footer[class*='border-felt-edge'][class*='bg-felt'] {
-  background-image: linear-gradient(90deg, rgba(12, 42, 32, 0.96), rgba(22, 65, 51, 0.93), rgba(11, 36, 28, 0.96));
+  background-image: linear-gradient(90deg, rgba(12, 32, 57, 0.96), rgba(16, 47, 83, 0.93), rgba(10, 25, 45, 0.96));
   box-shadow: 0 10px 35px rgba(0, 0, 0, 0.18);
   backdrop-filter: blur(16px) saturate(1.15);
 }
@@ -148,13 +148,13 @@ footer[class*='border-felt-edge'][class*='bg-felt'] {
 .yc-panel {
   border: 1px solid var(--yc-line);
   border-radius: 1rem;
-  background: linear-gradient(145deg, rgba(24, 67, 53, 0.82), rgba(8, 31, 23, 0.82));
+  background: linear-gradient(145deg, rgba(21, 50, 87, 0.82), rgba(8, 26, 50, 0.82));
   box-shadow: var(--yc-shadow), inset 0 1px 0 rgba(255, 255, 255, 0.045);
   backdrop-filter: blur(18px) saturate(1.12);
 }
 
 .yc-kicker {
-  color: #94d8bc;
+  color: #85caff;
   font-size: 0.7rem;
   font-weight: 700;
   letter-spacing: 0.18em;
@@ -178,15 +178,15 @@ footer[class*='border-felt-edge'][class*='bg-felt'] {
 }
 
 .yc-primary {
-  color: #10271e;
+  color: #0e2036;
   background: linear-gradient(135deg, #f1d278, #cba033);
   box-shadow: 0 10px 28px rgba(203, 160, 51, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.55);
 }
 
 .yc-secondary {
-  border: 1px solid rgba(123, 191, 161, 0.25);
-  color: #e3f4ec;
-  background: linear-gradient(135deg, rgba(35, 88, 69, 0.9), rgba(22, 59, 46, 0.9));
+  border: 1px solid rgba(114, 172, 238, 0.25);
+  color: #e3f1ff;
+  background: linear-gradient(135deg, rgba(30, 74, 126, 0.9), rgba(22, 48, 81, 0.9));
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
 }
 
@@ -233,8 +233,8 @@ footer[class*='border-felt-edge'][class*='bg-felt'] {
   border-radius: 0.7rem;
   background:
     radial-gradient(circle at 50% 40%, rgba(237, 211, 126, 0.58), transparent 15%),
-    conic-gradient(from 25deg at 50% 42%, #12382d, #376e57, #10281f, #b98e31, #12382d);
-  box-shadow: 0 22px 50px rgba(0, 0, 0, 0.35), inset 0 0 0 5px rgba(7, 21, 16, 0.45);
+    conic-gradient(from 25deg at 50% 42%, #10284a, #3669a2, #0e2036, #b98e31, #10284a);
+  box-shadow: 0 22px 50px rgba(0, 0, 0, 0.35), inset 0 0 0 5px rgba(7, 18, 38, 0.45);
 }
 
 .yc-card-art::before {

@@ -458,6 +458,16 @@
   flex: 1;
   overflow: auto;
 }
+.deck-search details fieldset label {
+  flex-direction: row;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+}
+.deck-search details input[type="checkbox"] {
+  min-height: 0;
+  flex-shrink: 0;
+}
 .deck-search:has(> details[open]) .builder-results {
   flex: 0 0 auto;
   overflow: visible;

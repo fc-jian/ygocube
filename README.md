@@ -23,7 +23,8 @@ and search components across its web features.
 - Standalone browser duels and deck building at `/duel` and `/duel/decks`.
 - Guess the Card at `/games/guess`, with solo and multiplayer rooms, public
   spectating, and reusable game-specific card pools.
-- A Small World bridge finder at `/tools/small-world`.
+- A tool directory at `/tools` with a Small World bridge finder at `/tools/small-world`
+  and an opening hand probability calculator at `/tools/opening-hand`.
 
 ## Repository layout
 

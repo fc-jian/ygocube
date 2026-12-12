@@ -35,6 +35,7 @@ function DeckSession({ tid, pid }: { tid: string; pid: string }) {
   const [cardMap, setCardMap] = useState<Record<number, CardInfo>>({});
   const [error, setError] = useState('');
   const loadSequence = useRef(0);
+  const [savingLock, setSavingLock] = useState(false);
   const { ref: flipRef, snapshot } = useFlip<HTMLDivElement>();
   usePlayerLogout(identity, () => {
     loadSequence.current++;
@@ -48,7 +49,7 @@ function DeckSession({ tid, pid }: { tid: string; pid: string }) {
     let cancelled = false;
     (async () => {
       try {
-        const info = await api<{ authRequired: boolean; players: { playerId: string }[] }>(`/t/${tidPath}`, { identity: null });
+        const info = await api<{ authRequired: boolean; players: { playerId: string }[] }>(`/t/${tidPath}`, { identity: null, timeoutMs: 6000 });
         if (!cancelled) {
           if (!info.players?.some((p) => p.playerId === pid)) {
             setNotJoined(true);
@@ -63,7 +64,7 @@ function DeckSession({ tid, pid }: { tid: string; pid: string }) {
           }
         }
       } catch {
-        if (!cancelled) setError('比赛不存在');
+        if (!cancelled) setError('无法读取比赛，请检查网络和比赛编号。');
       }
     })();
     return () => {
@@ -77,7 +78,7 @@ function DeckSession({ tid, pid }: { tid: string; pid: string }) {
     // Only the newest request may publish state or errors.
     const sequence = ++loadSequence.current;
     try {
-      const raw = await api<unknown>(`/t/${tidPath}/state`, { identity });
+      const raw = await api<unknown>(`/t/${tidPath}/state`, { identity, timeoutMs: 4000 });
       if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('INVALID_STATE_RESPONSE');
       const s = raw as DraftState;
       const normalized = {
@@ -96,7 +97,7 @@ function DeckSession({ tid, pid }: { tid: string; pid: string }) {
       setState(normalized);
       const codes = new Set([...normalized.pickedCards, ...normalized.deck.main, ...normalized.deck.extra, ...normalized.deck.side]);
       if (codes.size) {
-        const cards = await fetchCardMetadata(`/t/${tidPath}/cards`, [...codes], identity);
+        const cards = await fetchCardMetadata(`/t/${tidPath}/cards`, [...codes], identity, undefined, { timeoutMs: 4000 });
         const map: Record<number, CardInfo> = {};
         for (const c of cards) map[c.code] = c;
         if (sequence === loadSequence.current) setCardMap((m) => ({ ...m, ...map }));
@@ -118,7 +119,7 @@ function DeckSession({ tid, pid }: { tid: string; pid: string }) {
     void load();
   }, [load]);
 
-  const { connected } = useTournamentStream(tid, identity, useCallback(() => void load(), [load]));
+  const { connected, isOffline } = useTournamentStream(tid, identity, useCallback(() => void load(), [load]));
   // SSE is primary; a slow fallback catches an admin phase change after a
   // temporary connection loss without multiplying traffic for every client.
   useTournamentFallbackPolling({
@@ -127,7 +128,7 @@ function DeckSession({ tid, pid }: { tid: string; pid: string }) {
     intervalMs: 15_000,
     onPoll: load,
   });
-  const now = useNowTick(true);
+  const now = useNowTick(!!state?.phaseDeadline, state?.serverNow);
 
   // Keep every hook before the loading/permission early returns. Previously
   // this memo lived below `if (!state) return`, so the first async render and
@@ -149,7 +150,7 @@ function DeckSession({ tid, pid }: { tid: string; pid: string }) {
     return { discard, addable };
   }, [cardMap, cfg.maxCopies, cfg.draftFormat, deck.extra, deck.main, deck.side, state?.pickedCards]);
 
-  const canEdit = !!state && !state.frozen && !deck.lockedAt && (state.status === 'drafting' || state.status === 'deckbuilding');
+  const canEdit = !isOffline && !savingLock && !!state && !state.frozen && !deck.lockedAt && (state.status === 'drafting' || state.status === 'deckbuilding');
   const move = useCallback(async (card: number, from: string, to: string, index?: number, fromIndex?: number) => {
     if (!canEdit) return;
     try {
@@ -188,13 +189,17 @@ function DeckSession({ tid, pid }: { tid: string; pid: string }) {
     }
   };
 
-  const lock = async () => {
+  const changeLock = async (action: 'lock' | 'unlock') => {
+    if (savingLock) return;
+    setSavingLock(true);
     try {
-      await api(`/t/${tidPath}/deck/lock`, { method: 'POST', identity });
+      await api(`/t/${tidPath}/deck/${action}`, { method: 'POST', timeoutMs: 6000, identity });
       setError('');
-      await load();
     } catch (e: any) {
-      setError(Array.isArray(e.details) ? e.details.join('；') : readableApiError(e, '锁定卡组失败'));
+      setError(Array.isArray(e.details) ? e.details.join('；') : readableApiError(e, '操作结果未知，请核对卡组锁定状态。'));
+    } finally {
+      await load();
+      setSavingLock(false);
     }
   };
 
@@ -206,16 +211,6 @@ function DeckSession({ tid, pid }: { tid: string; pid: string }) {
     return () => setCardPreviewAction(null);
   }, [identity, state, canEdit, move, discard]);
   useEffect(() => () => closeCardPreview(), [tid, pid]);
-
-  const unlock = async () => {
-    try {
-      await api(`/t/${tidPath}/deck/unlock`, { method: 'POST', identity });
-      setError('');
-      await load();
-    } catch (e: any) {
-      setError(readableApiError(e, '解除卡组锁定失败'));
-    }
-  };
 
   if (needToken) return <TokenPrompt tid={tid} pid={pid} onToken={(t) => { setNeedToken(false); setIdentity({ tid, pid, token: t }); }} />;
   if (notJoined)
@@ -240,6 +235,7 @@ function DeckSession({ tid, pid }: { tid: string; pid: string }) {
 
   return (
     <main className="flex min-h-screen flex-col md:h-screen">
+      {isOffline && <p role="status" className="bg-amber-950 px-4 py-2 text-center text-sm text-amber-100">网络已断开，恢复连接后将自动同步比赛进度。</p>}
       <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b border-felt-edge bg-felt px-4 py-2 text-sm text-slate-200">
         <span>
           构筑卡组 — {state.players.find((p) => p.playerId === pid)?.displayName ?? pid}
@@ -258,7 +254,7 @@ function DeckSession({ tid, pid }: { tid: string; pid: string }) {
             返回选牌
           </a>
           {state.status === 'finished' && <a href={`/t/${tidPath}/draft/${pidPath}#draft-review`} className="rounded bg-felt-edge px-2 py-0.5 text-gold">
-            {workflowText.zh.review}
+            {workflowText.review}
           </a>}
           {state.status === 'matches' && (
             <a href={`/t/${tidPath}/matches/${pidPath}`} className="rounded bg-felt-edge px-2 py-0.5 text-gold hover:brightness-110">
@@ -349,11 +345,11 @@ function DeckSession({ tid, pid }: { tid: string; pid: string }) {
         ) : state.status !== 'deckbuilding' ? (
           <span className="text-xs text-slate-500">{state.status === 'drafting' ? '进入构筑阶段后可锁定卡组' : '当前阶段卡组只读'}</span>
         ) : locked ? (
-          <button onClick={unlock} className="rounded bg-red-900 px-4 py-1.5 text-sm text-red-100 hover:brightness-110">
+          <button onClick={() => void changeLock('unlock')} disabled={isOffline || savingLock} className="rounded bg-red-900 px-4 py-1.5 text-sm text-red-100 hover:brightness-110">
             解锁卡组
           </button>
         ) : (
-          <button onClick={lock} disabled={!!state.deckIssues?.length} className="rounded bg-gold px-4 py-1.5 text-sm font-semibold text-felt-deep hover:brightness-110 disabled:opacity-50">
+          <button onClick={() => void changeLock('lock')} disabled={isOffline || savingLock || !!state.deckIssues?.length} className="rounded bg-gold px-4 py-1.5 text-sm font-semibold text-felt-deep hover:brightness-110 disabled:opacity-50">
             锁定卡组
           </button>
         )}

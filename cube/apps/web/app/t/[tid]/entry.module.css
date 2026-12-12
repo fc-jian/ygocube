@@ -1,0 +1,30 @@
+.entry {
+  width: min(var(--content), 58rem);
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: clamp(2.5rem, 7vw, 7rem);
+  margin: min(6vh, 5rem) auto 0;
+  align-items: start;
+  overflow-wrap: anywhere;
+}
+.entry > :only-child { grid-column: 1 / -1; width: min(100%, 27rem); margin: auto; }
+.summary { padding-block: 1.5rem; }
+.summary > p { display: flex; align-items: center; gap: .6rem; }
+.summary h1 { margin: 1rem 0 1.8rem; }
+.count, .summary dl > div { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+.count, .summary dl { font-size: .925rem; color: var(--muted); }
+.count > :first-child, .count b { color: #93cfff; font-weight: 650; }
+.summary progress { margin: .85rem 0 1.4rem; display: block; width: 100%; height: .3rem; accent-color: #339dff; border-radius: 1rem; overflow: hidden; }
+.summary progress::-webkit-progress-bar { background: #203855; }
+.summary progress::-webkit-progress-value { background: #339dff; }
+.summary dl > div { margin-top: .9rem; }
+.summary dt { flex-shrink: 0; }
+.summary dd { color: white; text-align: end; font-weight: 600; }
+.token { display: block; margin-top: .75rem; background: #07111f; padding: .8rem; border-radius: .6rem; color: #d5ebff; user-select: all; }
+@media (max-width: 45rem) {
+  .entry { grid-template-columns: minmax(0, 1fr); max-width: 29rem; margin-top: 0; gap: 1.55rem; }
+  .summary { padding: 0 .4rem; }
+  .summary h1 { margin: .65rem 0 1.2rem; }
+  .summary progress { margin-bottom: 1rem; }
+  .summary dl > div { margin-top: .45rem; }
+}

@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { DraftCopyAllowance, type PoolDraftFormat } from '@ygocube/shared';
+import { partitionPool } from '../draft/inventory';
 import { getDb } from '../db';
 import { CardsService, TYPE_TOKEN } from '../cards/cards.service';
 
@@ -119,11 +120,15 @@ export class PoolsService {
   list() {
     const setting = getDb().prepare("SELECT value FROM app_settings WHERE key='default_pool_id'").get() as { value: string } | undefined;
     const defaultId = setting ? Number(setting.value) : null;
-    return (getDb().prepare('SELECT * FROM card_pools ORDER BY name').all() as PoolRow[]).map(
-      (r) => ({
+    const rows = getDb().prepare('SELECT * FROM card_pools ORDER BY name').all() as PoolRow[];
+    const inventories = rows.map(r => this.parseCodes(r.codes_json, r.draft_format === 'edison_e3'));
+    const types = this.cards.typesFor(inventories.flat());
+    return rows.map(
+      (r, index) => ({
         id: r.id,
         name: r.name,
-        count: this.parseCodes(r.codes_json, r.draft_format === 'edison_e3').length,
+        count: inventories[index].length,
+        composition: partitionPool(inventories[index], types).composition,
         ...(r.draft_format ? { draftFormat: r.draft_format } : {}),
         candidateCount: this.parseCodes(r.candidate_codes_json).length,
         createdAt: r.created_at,

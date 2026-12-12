@@ -5,7 +5,7 @@ import type { CardInfo, DgActionRequest, DgRelayChainView, DgRelayView, DgRoomVi
 import { CardImage, CardWithTooltip } from '@/components/CardImage';
 import { GuessCards } from '@/components/guess/GuessCards';
 import { useGuessPolling } from '@/components/guess/guess-client';
-import { fillText, guessText, type GuessLanguage } from '@/components/guess/guess-text';
+import { fillText, guessText } from '@/components/guess/guess-text';
 import { DgPicture, DgSketch } from './DgCanvas';
 import { DgAnswer } from './DgTurn';
 import { dgError, dgRequest, useDgClock } from './dg-client';
@@ -15,16 +15,15 @@ interface RelayProps {
   room: DgRoomView;
   receivedAt: number;
   token: string | null;
-  language: GuessLanguage;
   busy: boolean;
   run: (command: DgActionRequest) => Promise<boolean>;
 }
 
-function DgRelayWork({ room, receivedAt, token, language, busy, run, relay }: RelayProps & {
+function DgRelayWork({ room, receivedAt, token, busy, run, relay }: RelayProps & {
   relay: Extract<DgRelayView, { kind: 'active' }>;
 }) {
-  const text = dgText[language];
-  const shared = guessText[language];
+  const text = dgText;
+  const shared = guessText;
   const labels = text.relay;
   const { countdown, seconds } = useDgClock(room, receivedAt);
   const [selected, setSelected] = useState<CardInfo | null>(null);
@@ -38,7 +37,7 @@ function DgRelayWork({ room, receivedAt, token, language, busy, run, relay }: Re
     {action === 'combined' && <p className="guess-muted">{labels.redrawHelp}</p>}
     <GuessCards mode="select" path={`${path}/cards`} request={dgRequest} token={token}
       selected={new Set(selected ? [selected.code] : [])} choose={setSelected} enabled={!disabled}
-      text={shared} language={language} />
+      text={shared} />
     {action === 'guess' && <div className="guess-actions">
       {selected && <p className="guess-live-guess">{selected.name}</p>}
       <button type="button" className="guess-primary" disabled={disabled || !selected} onClick={() => {
@@ -98,9 +97,9 @@ function DgRelayWork({ room, receivedAt, token, language, busy, run, relay }: Re
   );
 }
 
-function DgRelayStory({ path, language }: { path: string; language: GuessLanguage }) {
-  const text = dgText[language];
-  const shared = guessText[language];
+function DgRelayStory({ path }: { path: string; }) {
+  const text = dgText;
+  const shared = guessText;
   const labels = text.relay;
   const [result, setResult] = useState<DgRelayChainView | null>(null);
   const [error, setError] = useState<unknown>(null);
@@ -146,11 +145,11 @@ function DgRelayStory({ path, language }: { path: string; language: GuessLanguag
   );
 }
 
-function DgRelayReview({ room, language, busy, run, relay }: RelayProps & {
+function DgRelayReview({ room, busy, run, relay }: RelayProps & {
   relay: Extract<DgRelayView, { kind: 'reveal' }>;
 }) {
-  const text = dgText[language];
-  const shared = guessText[language];
+  const text = dgText;
+  const shared = guessText;
   const labels = text.relay;
   const [pinned, setPinned] = useState<number | null>(null);
   const { round, revealedCount } = relay;
@@ -180,7 +179,7 @@ function DgRelayReview({ room, language, busy, run, relay }: RelayProps & {
             aria-pressed={chain === index + 1} onClick={() => setPinned(index + 1)}>{fillText(labels.chain, { player: playerId })}</button>
         ))}
       </div>
-      <DgRelayStory key={path} path={path} language={language} />
+      <DgRelayStory key={path} path={path} />
       <section className="guess-panel">
         <h2>{text.standings}</h2>
         <ul className="guess-roster">

@@ -38,9 +38,9 @@ import {
 } from "@ygocube/duel-protocol";
 import { CardImage } from "@/components/CardImage";
 import { TokenPrompt } from "@/components/TokenPrompt";
-import { API_BASE, api, ApiError, clearStoredToken, Identity, resolvePlayerIdentity } from "@/lib/api";
+import { API_BASE, api, ApiError, clearStoredToken, Identity, readableDuelMessage, resolvePlayerIdentity } from "@/lib/api";
 import { usePlayerLogout } from "@/lib/usePlayerLogout";
-import { duelText, DuelLanguage, races, attributes } from "./duel-text";
+import { duelText, races, attributes } from "./duel-text";
 import { LocalPicsSetting } from "@/components/IdentityWidget";
 import "./duel.css";
 import "./battle-feedback.css";
@@ -75,11 +75,10 @@ const decode = (v: string) => Uint8Array.from(atob(v), (c) => c.charCodeAt(0));
 const zones = [1, 2, 4, 8, 16, 32, 64];
 const phaseCodes = [1, 2, 4, 8, 16, 32, 64, 128, 256, 512];
 const label = (c: Choice, text: any) => {
-  const lang = "zh";
   if (c.label?.startsWith("race"))
-    return races[lang][Number(c.label.slice(4))] ?? c.label;
+    return races[Number(c.label.slice(4))] ?? c.label;
   if (c.label?.startsWith("attribute"))
-    return attributes[lang][Number(c.label.slice(9))] ?? c.label;
+    return attributes[Number(c.label.slice(9))] ?? c.label;
   return c.label ? (text[c.label] ?? c.label) : "";
 };
 export function DuelClient({
@@ -101,8 +100,7 @@ export function DuelClient({
   const [responsePending, setResponsePending] = useState(false);
   const selectedRef = useRef<number[]>([]);
   const [choiceSent, setChoiceSent] = useState<number | null>(null);
-  const [lang] = useState<DuelLanguage>("zh"),
-    text = duelText[lang];
+  const text = duelText;
   const [identity, setIdentity] = useState<Identity | null>(null),
     [needToken, setNeedToken] = useState(false);
   const [state, setState] = useState<DuelState>(initialState),
@@ -600,7 +598,7 @@ export function DuelClient({
               zoneSelected.current = [];
               selectedRef.current = [];
               setSelected([]);
-              setError(duelText[lang].retry);
+              setError(duelText.retry);
               model.current.error = undefined;
             } else if (model.current.error) {
               const code = Number(
@@ -699,7 +697,7 @@ export function DuelClient({
           setStatus("connect");
           timer = setTimeout(connect, Math.min(15000, 1000 * 2 ** retries++));
         };
-        ws.onerror = () => setError(duelText[lang].error);
+        ws.onerror = () => setError(duelText.error);
       } catch (e: any) {
         if (!disposed) {
           if (e instanceof ApiError && e.status === 401 && requestPlayerToken()) return;
@@ -1621,7 +1619,7 @@ export function DuelClient({
       <RoomDeletedDialog missing={error === "MATCH_NOT_FOUND"} />
       {error && error !== "MATCH_NOT_FOUND" && !(state.stage === "siding" && status === "connected") && (
         <div className="duel-error" role="alert">
-          {error}{" "}
+          {readableDuelMessage(error)}{" "}
           <button
             onClick={() => {
               setError("");
@@ -2302,7 +2300,7 @@ export function DuelClient({
                 </select>
               </div>
               <input
-                aria-label="Replay timeline"
+                aria-label="回放进度"
                 type="range"
                 min={0}
                 max={recording.frames.length}
@@ -2318,7 +2316,7 @@ export function DuelClient({
               <div className="duel-actions">
                 {gameStarts.map((i, n) => (
                   <button key={i} onClick={() => seek(i + 1)}>
-                    Game {n + 1}
+                    第 {n + 1} 局
                   </button>
                 ))}
               </div>
@@ -2583,10 +2581,9 @@ export function DuelClient({
           deck={state.deck}
           metadata={metadata}
           cardsFailed={[...state.deck.main, ...state.deck.side].some((code) => unavailableCards.current.has(code))}
-          lang={lang}
           busy={pendingAction !== null}
           connected={status === "connected"}
-          error={status === "connected" ? error : ""}
+          error={status === "connected" ? readableDuelMessage(error) : ""}
           onRetryCards={() => {
             for (const code of [...state.deck.main, ...state.deck.side]) unavailableCards.current.delete(code);
             setCardRetry((n) => n + 1);

@@ -10,16 +10,16 @@ import {
   DG_DEFAULT_ROUND_SECONDS, DG_DEFAULT_SECONDS, DG_MAX_SECONDS, DG_MIN_SECONDS,
   type DgCreateRequest, type DgMode, type DgRoomSummary, type DgSession, type GuessPoolSummary,
 } from '@ygocube/shared';
-import { GuessFrame, useGuessLanguage } from '@/components/guess/GuessFrame';
+import { GuessFrame } from '@/components/guess/GuessFrame';
 import { GUESS_PATH, useGuessPolling, useGuessResource } from '@/components/guess/guess-client';
-import { fillText } from '@/components/guess/guess-text';
+import { guessText, fillText } from '@/components/guess/guess-text';
 import { DG_PATH, dgError, dgRequest, dgSessionKey } from './dg-client';
 import { dgText } from './dg-text';
 
 export function DgLobby() {
   const router = useRouter();
-  const { language, changeLanguage, text: shared } = useGuessLanguage();
-  const text = dgText[language];
+  const shared = guessText;
+  const text = dgText;
   const [mode, setMode] = useState<DgMode>('classic');
   const isRelay = mode === 'relay';
   const [chosenPool, setChosenPool] = useState<number | null>(null);
@@ -75,8 +75,8 @@ export function DgLobby() {
   }
 
   return (
-    <GuessFrame language={language} changeLanguage={changeLanguage} lobby={{ href: DG_PATH, label: shared.lobby }}>
-      <header className="guess-room-head"><h1>Draw &amp; Guess</h1></header>
+    <GuessFrame lobby={{ href: DG_PATH, label: shared.lobby }}>
+      <header className="guess-room-head"><h1>你画我猜</h1></header>
       <p className="guess-muted">{isRelay ? text.relay.intro : text.intro}</p>
       <RecentGameRooms game="dg" text={shared} />
       <div className="guess-columns">

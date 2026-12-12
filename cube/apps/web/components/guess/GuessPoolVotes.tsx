@@ -6,7 +6,7 @@ import { CardWithTooltip } from '@/components/CardImage';
 import { GuessCards } from './GuessCards';
 import { GuessProposalRanking } from './GuessProposalRanking';
 import { guessError, guessRequest, useGuessPolling } from './guess-client';
-import { fillText, GuessLanguage, GuessText } from './guess-text';
+import { fillText, GuessText } from './guess-text';
 
 export function GuessPoolCardVote({ poolId, card, text, onChanged }: {
   poolId: number; card: GuessCardPage['cards'][number]; text: GuessText; onChanged?: () => void;
@@ -46,8 +46,8 @@ export function GuessPoolCardVote({ poolId, card, text, onChanged }: {
   </div>;
 }
 
-export function GuessPoolProposalsPanel({ poolId, text, language }: {
-  poolId: number; text: GuessText; language: GuessLanguage;
+export function GuessPoolProposalsPanel({ poolId, text }: {
+  poolId: number; text: GuessText;
 }) {
   const path = `/pools/${poolId}/proposals`;
   const dialog = useRef<HTMLDialogElement>(null);
@@ -115,7 +115,7 @@ export function GuessPoolProposalsPanel({ poolId, text, language }: {
         <span className="guess-muted tabular-nums">{index + 1}</span>
         <CardWithTooltip code={card.code} card={card} className="w-8 shrink-0" />
         <span className="min-w-0 grow break-words text-sm">{card.name}</span>
-        <span className="guess-pill">{fillText(text.proposalVotes, { count: votes.toLocaleString(language) })}</span>
+        <span className="guess-pill">{fillText(text.proposalVotes, { count: votes.toLocaleString('zh-CN') })}</span>
         <button type="button" className="guess-secondary" aria-label={fillText(text.voteProposalCard, { card: card.name })}
           title={voted ? text.proposalAlreadyVoted : state.canVote ? text.proposalHelp : text.proposalUsed}
           disabled={busy || !state.canVote || voted} onClick={() => void propose({ code: card.code })}>
@@ -139,7 +139,7 @@ export function GuessPoolProposalsPanel({ poolId, text, language }: {
       </button>
     </div>
     <div id={`${id}-ranking`} role="region" aria-label={text.fullProposalRanking} hidden={!rankingOpen}>
-      {rankingOpen && <GuessProposalRanking poolId={poolId} text={text} language={language}
+      {rankingOpen && <GuessProposalRanking poolId={poolId} text={text}
         busy={busy} canVote={state?.canVote === true} voteRevision={voteRevision} onVote={(code) => void propose({ code })} />}
     </div>
     <dialog ref={dialog} className="guess-proposal-dialog" aria-labelledby={`${id}-title`}
@@ -149,7 +149,7 @@ export function GuessPoolProposalsPanel({ poolId, text, language }: {
         <button type="button" className="guess-secondary" onClick={() => dialog.current?.close()}>{text.close}</button>
       </header>
       {state && <p className="guess-muted mt-2 tabular-nums" role="status">{fillText(text.proposalRemaining, { count: state.remainingVotes, limit: state.dailyLimit })}</p>}
-      {opened && <GuessCards text={text} language={language} path={`${path}/cards`} mode="multi-select" searchMode="name" helpOnHover
+      {opened && <GuessCards text={text} path={`${path}/cards`} mode="multi-select" searchMode="name" helpOnHover
         selected={new Set(selected.keys())} selectionLimit={state?.remainingVotes ?? 0} enabled={!busy}
         choose={choose} />}
       <div className="guess-proposal-confirm">

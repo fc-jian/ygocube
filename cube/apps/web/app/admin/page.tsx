@@ -1,8 +1,9 @@
 'use client';
-import { EDISON_E3_MAX_PLAYERS, type AdminDraftSummary, type MatchStartPreview, type ConflictingMatchTable, type PoolDraftFormat } from '@ygocube/shared';
-import { workflowText } from '@/components/tournament-workflow-text';
+import { draftRequirements, packLayout, extraForPack, type DraftRules, type PoolComposition, EDISON_E3_MAX_PLAYERS, type AdminDraftSummary, type MatchStartPreview, type ConflictingMatchTable, type PoolDraftFormat } from '@ygocube/shared';
+import { matchStage, tournamentStatus, workflowText } from '@/components/tournament-workflow-text';
 import { AdminHistory } from '@/components/AdminHistory';
 import { MatchStartDialog } from '@/components/MatchStartDialog';
+import { DraftCheck } from '@/components/DraftCheck';
 import { EdisonDraftRules } from '@/components/EdisonDraftRules';
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -10,8 +11,7 @@ import { useCoalescedRefresh } from '@/lib/useCoalescedRefresh';
 import { useConfirmationSeconds } from '@/lib/useConfirmationSeconds';
 import { apiErrorCode, readableApiError } from '@/lib/api';
 
-const text = workflowText.zh;
-const conflictTitle = `${text.conflictTitle} / ${workflowText.en.conflictTitle}`;
+const text = workflowText;
 
 interface AdminState extends AdminDraftSummary {
   id: number;
@@ -43,6 +43,7 @@ interface AdminState extends AdminDraftSummary {
 }
 
 interface PoolInfo {
+  composition?: PoolComposition;
   draftFormat?: PoolDraftFormat;
   id: number;
   name: string;
@@ -120,13 +121,13 @@ export default function AdminPage() {
   return (
     <main className="mx-auto max-w-5xl p-4 sm:p-6">
       <div className="mb-5">
-        <p className="yc-kicker mb-1">Tournament operations</p>
+        <p className="yc-kicker mb-1">赛事管理</p>
         <h1 className="yc-title text-2xl font-bold">管理控制台</h1>
       </div>
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <input
           className="w-full rounded bg-felt px-3 py-1.5 font-mono text-xs outline-none sm:w-72"
-          placeholder="超级管理员 token（或填写下方创建者凭据）"
+          placeholder="超级管理员令牌（或填写下方创建者凭据）"
           type="password"
           value={adminToken}
           onChange={(e) => {
@@ -143,7 +144,7 @@ export default function AdminPage() {
         />
         <input
           className="w-full rounded bg-felt px-3 py-1.5 font-mono text-xs outline-none sm:w-64"
-          placeholder="创建 token"
+          placeholder="创建令牌"
           type="password"
           value={createToken}
           onChange={(e) => {
@@ -376,8 +377,9 @@ function AdminDashboard({ tid, adminToken, createUsername, createToken, reload, 
       await currentLoad.current();
     } catch (e: any) {
       if (apiErrorCode(e) === 'INSUFFICIENT_PACK_RATIO' && e.details) {
-        const d = e.details as { message?: string; extraRatioPercent?: number; requiredMain?: number; availableMain?: number; requiredExtra?: number; availableExtra?: number };
-        showMsg(d.message ?? `按 ${d.extraRatioPercent ?? '?'}% 组包失败：主卡需要 ${d.requiredMain ?? '?'} 张（可用 ${d.availableMain ?? '?'}），额外卡需要 ${d.requiredExtra ?? '?'} 张（可用 ${d.availableExtra ?? '?'})`);
+        const d = e.details;
+        showMsg(`发牌失败，主卡需 ${d.requiredMain} 张，现有 ${d.availableMain} 张。额外卡需 ${d.requiredExtra} 张，现有 ${d.availableExtra} 张。`);
+        void loadDirectories();
       } else {
         showMsg(readableApiError(e));
       }
@@ -411,7 +413,7 @@ function AdminDashboard({ tid, adminToken, createUsername, createToken, reload, 
       setMatchPreview(null);
       const repairs = (result.repairs ?? []) as { playerId: string; disqualified: boolean; movedToSide: number; returnedToPool: number }[];
       const dsq = repairs.filter((r) => r.disqualified).map((r) => r.playerId);
-      showMsg(dsq.length ? `已进入对战；DSQ：${dsq.join('、')}` : '卡组检查通过，已进入对战');
+      showMsg(dsq.length ? `已进入对战，以下玩家失去资格：${dsq.join('、')}` : '卡组检查通过，已进入对战');
       await currentLoad.current();
     } catch (e: any) {
       if (!controller.signal.aborted) {
@@ -457,7 +459,7 @@ function AdminDashboard({ tid, adminToken, createUsername, createToken, reload, 
         closeRooms: string[];
       };
       const typed = window.prompt(
-        `这是不可撤销的硬回溯：将删除 ${preview.deleteEvents} 条后续事件（含 ${preview.deletePicks} 次选牌、${preview.deleteMatches} 场对局），关闭 ${preview.closeRooms.length} 个房间，并恢复到 ${preview.targetStatus} r${preview.targetRound}。\n\n请输入比赛名称“${preview.tournamentName}”确认：`,
+        `这是不可撤销的硬回溯：将删除 ${preview.deleteEvents} 条后续事件（含 ${preview.deletePicks} 次选牌、${preview.deleteMatches} 场对局），关闭 ${preview.closeRooms.length} 个房间，并恢复到${tournamentStatus[preview.targetStatus] ?? preview.targetStatus}第 ${preview.targetRound} 轮。\n\n请输入比赛名称“${preview.tournamentName}”确认：`,
         '',
       );
       if (typed === null) return;
@@ -468,7 +470,7 @@ function AdminDashboard({ tid, adminToken, createUsername, createToken, reload, 
       const result = await adminFetch(`/admin/t/${state.id}/revert`, 'POST', { seq, confirm_name: typed });
       const replacements = Object.entries(result.replacement_tokens ?? {}) as [string, string][];
       showMsg(replacements.length
-        ? `回溯完成；${replacements.length} 个历史玩家缺少原凭据，已生成替换 token：${replacements.map(([p, t]) => `${p}=${t}`).join('，')}`
+        ? `回溯完成；${replacements.length} 个历史玩家缺少原凭据，已生成替换令牌：${replacements.map(([p, t]) => `${p}=${t}`).join('，')}`
         : `回溯完成，已删除 ${result.deleted_events} 条后续事件；比赛保持冻结`);
       await currentLoad.current();
     } catch (e: any) {
@@ -563,7 +565,7 @@ function AdminDashboard({ tid, adminToken, createUsername, createToken, reload, 
     try {
       const d = await adminFetch('/admin/pools/random', 'POST', { name: poolName, size: poolSize });
       setPoolReport({ filtered: Number(d.filtered ?? 0), missingCodes: d.missingCodes ?? [], entryWarnings: d.entryWarnings ?? [] });
-      showMsg(d.filtered > 0 ? `随机卡池已创建，自动过滤 ${d.filtered} 张 token 卡` : '随机卡池已创建');
+      showMsg(d.filtered > 0 ? `随机卡池已创建，自动过滤 ${d.filtered} 张衍生物卡` : '随机卡池已创建');
       await currentLoad.current();
     } catch (e: any) {
       showMsg(readableApiError(e, '创建随机卡池失败'));
@@ -580,7 +582,7 @@ function AdminDashboard({ tid, adminToken, createUsername, createToken, reload, 
       const result = await adminFetch('/admin/create-users', 'POST', { username });
       setIssuedCreateToken({ username: result.username, token: result.create_token });
       setNewCreateUsername('');
-      showMsg(`权限用户 ${result.username} 已创建；token 只显示一次`);
+      showMsg(`权限用户 ${result.username} 已创建；令牌只显示一次`);
       await currentLoad.current();
     } catch (e: any) {
       const code = apiErrorCode(e);
@@ -612,7 +614,7 @@ function AdminDashboard({ tid, adminToken, createUsername, createToken, reload, 
       const details = e?.details as { tournaments?: { id: number; name: string; status: string }[] } | undefined;
       const code = apiErrorCode(e);
       if (code === 'POOL_IN_USE') {
-        const names = details?.tournaments?.map((t) => `${t.name || `#${t.id}`}（${t.status}）`) ?? [];
+        const names = details?.tournaments?.map((t) => `${t.name || `#${t.id}`}（${tournamentStatus[t.status] ?? t.status}）`) ?? [];
         showMsg(names.length > 0
           ? `卡池仍被进行中的比赛使用：${names.join('、')}。请先结束比赛后再删除。`
           : '卡池仍被进行中的比赛使用，请先结束比赛后再删除。');
@@ -620,7 +622,7 @@ function AdminDashboard({ tid, adminToken, createUsername, createToken, reload, 
         showMsg('卡池已不存在，列表将刷新');
         await currentLoad.current();
       } else if (code === 'FORBIDDEN' || code === 'AUTH_REQUIRED') {
-        showMsg('当前凭据没有删除卡池的权限，请使用超级管理员 token');
+        showMsg('当前凭据没有删除卡池的权限，请使用超级管理员令牌');
       } else {
         showMsg(`删除卡池失败：${readableApiError(e)}`);
       }
@@ -630,14 +632,14 @@ function AdminDashboard({ tid, adminToken, createUsername, createToken, reload, 
   };
 
   const rotatePermissionUser = async (username: string) => {
-    if (!window.confirm(`重新生成 ${username} 的 token？旧 token 将立即失效。`)) return;
+    if (!window.confirm(`重新生成 ${username} 的令牌？旧令牌将立即失效。`)) return;
     try {
       const result = await adminFetch(`/admin/create-users/${encodeURIComponent(username)}/token`, 'POST', {});
       setIssuedCreateToken({ username: result.username, token: result.create_token });
-      showMsg(`权限用户 ${username} 的旧 token 已失效；新 token 只显示一次`);
+      showMsg(`权限用户 ${username} 的旧令牌已失效；新令牌只显示一次`);
       await currentLoad.current();
     } catch (e: any) {
-      showMsg(`重生成 token 失败：${readableApiError(e)}`);
+      showMsg(`重生成令牌失败：${readableApiError(e)}`);
     }
   };
 
@@ -659,22 +661,25 @@ function AdminDashboard({ tid, adminToken, createUsername, createToken, reload, 
   const editPool = pools.find((p) => p.name === editForm.cardPool);
   const editPoolCount = editPool?.count ?? 0;
   const editEdison = editPool?.draftFormat === 'edison_e3';
-  const editRawPacks = Math.max(1, Math.floor(editPoolCount / editPackSize));
-  const editAutoPacks = evenPackCount && editRawPacks >= editPlayers ? editRawPacks - (editRawPacks % editPlayers) : editRawPacks;
-  const editRequestedPacks = packCount === '' ? null : Number(packCount);
-  const editCeilPacks = Math.max(1, Math.ceil(editPoolCount / editPackSize));
-  const editCeilRounded = editCeilPacks - (editCeilPacks % editPlayers);
-  const editOverLimitPacks = evenPackCount && editCeilRounded >= editPlayers ? editCeilRounded : editCeilPacks;
-  const editEffectivePacks = editRequestedPacks === null
-    ? editAutoPacks
-    : editRequestedPacks > editRawPacks
-      ? editOverLimitPacks
-      : editRequestedPacks;
-  const editDraftedCards = Math.min(editPoolCount, editEffectivePacks * editPackSize);
-  const editCardsLow = Math.floor(editDraftedCards / editPlayers);
-  const editCardsHigh = Math.ceil(editDraftedCards / editPlayers);
+  const editRules: DraftRules = {
+    players: editPlayers, draftFormat: editPool?.draftFormat, packSize: editPackSize,
+    packCount: packCount || undefined, evenPackCount, extraRatioPercent: extraRatioEnabled ? extraRatioPercent : null,
+    dropMode: state?.config.dropMode as DraftRules['dropMode'],
+  };
+  const { used: editDraftedCards, low: editCardsLow, high: editCardsHigh } = packLayout(editPoolCount, editRules);
   const editExtraRatioInvalid = !editEdison && extraRatioEnabled && (!Number.isInteger(extraRatioPercent) || extraRatioPercent < 0 || extraRatioPercent > 100);
-  const editExtraPerPack = extraRatioEnabled ? Math.round(editPackSize * extraRatioPercent / 100) : 0;
+  const editCheck = editPool?.composition && editPlayers >= 2 && !editExtraRatioInvalid ? draftRequirements(editPool.composition, editRules) : null;
+  const editExtraPerPack = extraRatioEnabled ? extraForPack(editPackSize, extraRatioPercent) : 0;
+  const entrants = state?.players.filter(p => !p.eliminated && !p.withdrawn).length ?? 0;
+  const activePool = pools.find(p => p.name === state?.config.cardPool);
+  const activeRules: DraftRules | null = state?.status === 'registration' && entrants >= 2 ? {
+    players: entrants, draftFormat: state.config.draftFormat as PoolDraftFormat | undefined,
+    packSize: Number(state.config.packSize ?? entrants * Number(state.config.packSizeMultiple ?? 3)),
+    packCount: Number(state.config.packCount) || undefined, evenPackCount: state.config.evenPackCount !== false,
+    extraRatioPercent: state.config.extraRatioPercent as number | undefined, dropMode: state.config.dropMode as DraftRules['dropMode'],
+  } : null;
+  const invalidCount = !!activePool && !!activeRules && !activeRules.draftFormat && packLayout(activePool.count, activeRules).invalid;
+  const activeCheck = activePool?.composition && activeRules && !invalidCount ? draftRequirements(activePool.composition, activeRules) : null;
   const editMainPerPack = editPackSize - editExtraPerPack;
 
   return (
@@ -686,7 +691,7 @@ function AdminDashboard({ tid, adminToken, createUsername, createToken, reload, 
       {createUsersLoaded && (
         <section className="mb-6 rounded-lg border border-gold/25 bg-felt/60 p-4 text-xs">
           <h2 className="mb-2 text-sm font-semibold text-gold">比赛创建权限用户</h2>
-          <p className="mb-3 text-slate-400">创建 token 只保存哈希；新 token 仅在生成或重新生成时显示一次。</p>
+          <p className="mb-3 text-slate-400">创建令牌只保存哈希；新令牌仅在生成或重新生成时显示一次。</p>
           <div className="flex flex-wrap items-center gap-2">
             <input
               className="w-56 rounded bg-felt-deep px-2 py-1 outline-none ring-gold/50 focus:ring-2"
@@ -694,11 +699,11 @@ function AdminDashboard({ tid, adminToken, createUsername, createToken, reload, 
               value={newCreateUsername}
               onChange={(e) => setNewCreateUsername(e.target.value)}
             />
-            <button onClick={() => void createPermissionUser()} className="rounded bg-gold px-3 py-1 font-semibold text-felt-deep hover:brightness-110">生成 token</button>
+            <button onClick={() => void createPermissionUser()} className="rounded bg-gold px-3 py-1 font-semibold text-felt-deep hover:brightness-110">生成令牌</button>
           </div>
           {issuedCreateToken && (
             <div className="mt-3 rounded border border-amber-300/30 bg-amber-950/30 p-2 text-amber-100">
-              <span>{issuedCreateToken.username} token：</span>
+              <span>{issuedCreateToken.username} 的令牌：</span>
               <code className="break-all font-mono text-gold">{issuedCreateToken.token}</code>
               <button onClick={() => void navigator.clipboard.writeText(issuedCreateToken.token)} className="ml-2 rounded bg-felt-edge px-2 py-0.5 hover:brightness-110">复制</button>
             </div>
@@ -708,7 +713,7 @@ function AdminDashboard({ tid, adminToken, createUsername, createToken, reload, 
               <li key={user.username} className="flex flex-wrap items-center justify-between gap-2 rounded bg-felt-deep/50 px-2 py-1">
                 <span><b>{user.username}</b> · 创建于 {user.createdAt.slice(0, 10)}{user.active ? '' : ' · 已停用'}</span>
                 <span className="flex gap-1">
-                  <button onClick={() => void rotatePermissionUser(user.username)} className="rounded bg-felt-edge px-2 py-0.5 text-gold hover:brightness-110">重生成 token</button>
+                  <button onClick={() => void rotatePermissionUser(user.username)} className="rounded bg-felt-edge px-2 py-0.5 text-gold hover:brightness-110">重生成令牌</button>
                   <button onClick={() => void deletePermissionUser(user.username)} className="rounded bg-red-900 px-2 py-0.5 text-red-100 hover:brightness-110">删除</button>
                 </span>
               </li>
@@ -727,7 +732,7 @@ function AdminDashboard({ tid, adminToken, createUsername, createToken, reload, 
           <div className="mb-4 rounded-lg border border-felt-edge bg-felt p-4 text-sm">
             <div className="flex flex-wrap items-center gap-2">
               <b className="text-gold">{state.name}</b>
-              <span className="rounded bg-felt-edge px-2 py-0.5 text-xs">{state.status} r{state.round}</span>
+              <span className="rounded bg-felt-edge px-2 py-0.5 text-xs">{tournamentStatus[state.status] ?? state.status} · 第 {state.round} 轮</span>
               <span className="text-xs text-slate-400">创建者：{state.createdBy ?? '未记录'}</span>
               {state.frozen && <span className="rounded bg-red-900 px-2 py-0.5 text-xs text-red-200">管理员冻结</span>}
               {state.status === 'registration' && (
@@ -737,7 +742,7 @@ function AdminDashboard({ tid, adminToken, createUsername, createToken, reload, 
               )}
               <button
                 onClick={() => void act(`/admin/t/${state.id}/start_draft`)}
-                disabled={state.status !== 'registration' || state.draftStartConfirmation?.pending === true}
+                disabled={state.status !== 'registration' || state.draftStartConfirmation?.pending === true || invalidCount || activeCheck?.ready === false}
                 className="rounded bg-gold px-3 py-1 text-xs font-semibold text-felt-deep hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {state.draftStartConfirmation?.pending ? '等待玩家确认…' : '开始选牌'}
@@ -768,7 +773,7 @@ function AdminDashboard({ tid, adminToken, createUsername, createToken, reload, 
               ) : null}
               <button
                 onClick={() => {
-                  const seq = window.prompt('回溯到事件序号 seq', '');
+                  const seq = window.prompt('回溯到事件序号', '');
                   if (seq && /^\d+$/.test(seq)) void performRevert(Number(seq));
                 }}
                 className="rounded bg-felt-edge px-3 py-1 text-xs hover:brightness-110"
@@ -803,6 +808,10 @@ function AdminDashboard({ tid, adminToken, createUsername, createToken, reload, 
               </label>
             </div>
           </div>
+          {invalidCount && <p className="mb-3 text-sm text-amber-200">当前有 {entrants} 人参赛，牌堆总数须为 {entrants} 的整数倍。请调整参数或等待报名。</p>}
+          {activeCheck && <section className="mb-4 max-w-md rounded-lg border border-sky-300/20 bg-felt-deep p-3">
+            <DraftCheck result={activeCheck} players={entrants} refresh={() => void loadDirectories()} />
+          </section>}
           {state.status === 'registration' && state.draftStartConfirmation?.pending && (
             <section className="mb-4 rounded-lg border border-amber-300/30 bg-amber-950/25 p-3 text-xs" role="status">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -842,9 +851,9 @@ function AdminDashboard({ tid, adminToken, createUsername, createToken, reload, 
               <h3 className="mb-2 font-semibold text-gold">玩家</h3>
               {state.players.map((p) => (
                 <div key={p.playerId} className="flex flex-wrap items-center justify-between gap-2 py-0.5">
-                  <span>{p.displayName} ({p.playerId}) {p.eliminated && <b className="ml-1 rounded bg-red-900 px-1.5 py-0.5 text-red-100">DSQ</b>} {p.withdrawn && <b className="ml-1 rounded bg-amber-900 px-1.5 py-0.5 text-amber-100">退赛</b>}</span>
+                  <span>{p.displayName} ({p.playerId}) {p.eliminated && <b className="ml-1 rounded bg-red-900 px-1.5 py-0.5 text-red-100">失去资格</b>} {p.withdrawn && <b className="ml-1 rounded bg-amber-900 px-1.5 py-0.5 text-amber-100">退赛</b>}</span>
                   <span className="font-mono text-slate-400">
-                    座位 {p.seat} · {seatStats.get(p.playerId)?.count ?? 0} 次选牌 · {p.eliminated ? 'DSQ' : seatStats.get(p.playerId)?.lockedAt ? '已锁定' : '构筑中'}
+                    座位 {p.seat} · {seatStats.get(p.playerId)?.count ?? 0} 次选牌 · {p.eliminated ? '失去资格' : seatStats.get(p.playerId)?.lockedAt ? '已锁定' : '构筑中'}
                   </span>
                   <span className="flex shrink-0 gap-1">
                     <button onClick={() => void act(`/admin/t/${state.id}/players/${encodeURIComponent(p.playerId)}/${p.withdrawn ? 'restore' : 'withdraw'}`)} disabled={!!state.draftStartConfirmation || (p.withdrawn && (state.matches.length > 0 || (state.status !== 'registration' && p.seat < 0)))} className="rounded bg-amber-900 px-1.5 py-0.5 text-amber-100 disabled:opacity-40">{p.withdrawn ? '恢复' : '退赛'}</button>
@@ -858,9 +867,9 @@ function AdminDashboard({ tid, adminToken, createUsername, createToken, reload, 
                         }
                       }}
                       className="rounded bg-felt-edge px-1.5 py-0.5 text-gold hover:brightness-110"
-                      title="重置并显示玩家 token（每次点击生成新 token）"
+                      title="重置并显示玩家令牌（每次点击生成新令牌）"
                     >
-                      token
+                      令牌
                     </button>
                     <button
                       onClick={() => {
@@ -877,7 +886,7 @@ function AdminDashboard({ tid, adminToken, createUsername, createToken, reload, 
               ))}
               {shownToken && (
                 <p className="mt-1 rounded bg-felt-deep px-2 py-1 font-mono text-gold">
-                  {shownToken.pid} token: {shownToken.token}
+                  {shownToken.pid} 的令牌为 {shownToken.token}
                   <button
                     onClick={() => void navigator.clipboard.writeText(shownToken.token)}
                     className="ml-2 rounded bg-felt-edge px-1.5 py-0.5 hover:brightness-110"
@@ -910,7 +919,7 @@ function AdminDashboard({ tid, adminToken, createUsername, createToken, reload, 
               <h3 className="mb-2 font-semibold text-gold">当前选牌</h3>
               {state.pickCursor ? (
                 <p className="font-mono">
-                  pack {state.pickCursor.packIndex} r{state.pickCursor.round} → {state.pickCursor.playerId} until{' '}
+                  牌堆 {state.pickCursor.packIndex} · 第 {state.pickCursor.round} 轮 → {state.pickCursor.playerId} · 截止{' '}
                   {new Date(state.pickCursor.deadlineAt).toLocaleTimeString()}
                 </p>
               ) : (
@@ -923,7 +932,7 @@ function AdminDashboard({ tid, adminToken, createUsername, createToken, reload, 
             </section>
             <section className="rounded-lg border border-gold/25 bg-felt/60 p-3 text-xs">
               <h3 className="mb-1 font-semibold text-gold">保留时间调整</h3>
-              <p className="mb-2 text-slate-400">选牌阶段可给指定玩家增加 reserve；不会刷新已消耗的时间。超时自动选择会优先使用该玩家最后点击的候选牌。</p>
+              <p className="mb-2 text-slate-400">选牌阶段可给指定玩家增加保留时间，不会刷新已消耗的时间。超时自动选择会优先使用该玩家最后点击的候选牌。</p>
               <div className="space-y-1.5">
                 {state.players.map((p) => {
                   const reserveMs = state.pickReserves?.[p.playerId];
@@ -960,21 +969,21 @@ function AdminDashboard({ tid, adminToken, createUsername, createToken, reload, 
           </div>
           <section className="mt-4 rounded-lg border border-felt-edge bg-felt/60 p-3 text-xs">
             <h3 className="mb-2 font-semibold text-gold">对阵</h3>
-            {tableConflicts.length > 0 && <aside aria-label={conflictTitle} className="mb-3 rounded border border-amber-700/70 bg-amber-950/40 p-3">
-              <h4 className="font-semibold text-amber-200">{conflictTitle}</h4>
+            {tableConflicts.length > 0 && <aside aria-label={text.conflictTitle} className="mb-3 rounded border border-amber-700/70 bg-amber-950/40 p-3">
+              <h4 className="font-semibold text-amber-200">{text.conflictTitle}</h4>
               <p className="my-1 text-slate-300">{text.conflictHelp}</p>
               {tableConflicts.map((group) => <div key={group[0].id} className="mt-2">
                 <strong>{text.tableLabel(group[0].round, group[0].tableNo)}</strong>
                 <ul>{group.map((m) => <li key={m.id} className="break-words">
                   <span className="font-mono text-gold">#{m.id}</span>
-                  {' · '}{m.playerA} vs {m.playerB}{' · '}{m.resultA == null || m.resultB == null ? text.pendingScore : `${m.resultA} : ${m.resultB}`}
+                  {' · '}{m.playerA} 对阵 {m.playerB}{' · '}{m.resultA == null || m.resultB == null ? text.pendingScore : `${m.resultA} : ${m.resultB}`}
                 </li>)}</ul>
               </div>)}
             </aside>}
             {state.matches.map((m) => (
               <div id={`admin-match-${m.id}`} key={m.id} className="flex flex-wrap items-center justify-between gap-2 py-0.5 font-mono">
-                <span>{m.stage ? `${m.stage} ` : ''}r{m.round} t{m.tableNo ?? m.id}</span>
-                <span className="truncate">{m.playerA} vs {m.playerB}</span>
+                <span>{m.stage && matchStage[m.stage] && `${matchStage[m.stage]} · `}{text.tableLabel(m.round, m.tableNo ?? m.id)}</span>
+                <span className="truncate">{m.playerA} 对阵 {m.playerB}</span>
                 <span className="truncate">{m.roomName ?? '-'}</span>
                 {m.faultedAt && m.resultA === null && (
                   <span className="rounded bg-red-900 px-1.5 py-0.5 text-red-100" title={`房间故障退出（${new Date(m.faultedAt).toLocaleString()}），请手动补录结果`}>
@@ -1096,6 +1105,7 @@ function AdminDashboard({ tid, adminToken, createUsername, createToken, reload, 
                 </label>
               </>)}
             </div>
+            {editCheck && <div className="mt-4 max-w-md"><DraftCheck result={editCheck} players={editPlayers} /></div>}
             <div className="mt-5 flex justify-end gap-3">
               <button onClick={() => setEditing(false)} className="rounded px-4 py-1.5 text-slate-300 hover:bg-felt-edge">取消</button>
               <button onClick={() => void saveEdit()} disabled={editExtraRatioInvalid} className="rounded bg-gold px-4 py-1.5 font-semibold text-felt-deep hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40">保存</button>
@@ -1110,7 +1120,7 @@ function AdminDashboard({ tid, adminToken, createUsername, createToken, reload, 
           {tournaments.map((t) => (
             <li key={t.id} className="flex flex-wrap items-center justify-between gap-2 rounded bg-felt-deep/50 px-2 py-1">
               <span>
-                <b>{t.name}</b> · {t.status} 第 {t.round} 轮 · {t.player_count} 人 · 创建者 {t.created_by ?? '未记录'}{t.frozen ? ' · 已暂停' : ''}
+                <b>{t.name}</b> · {tournamentStatus[t.status] ?? t.status} 第 {t.round} 轮 · {t.player_count} 人 · 创建者 {t.created_by ?? '未记录'}{t.frozen ? ' · 已暂停' : ''}
               </span>
               <span className="flex items-center gap-2">
                 <button
@@ -1157,7 +1167,7 @@ function AdminDashboard({ tid, adminToken, createUsername, createToken, reload, 
             <input className="w-40 rounded bg-felt-deep px-2 py-1 outline-none" placeholder="卡池名称" value={poolName} onChange={(e) => setPoolName(e.target.value)} />
             <textarea
               className="h-10 w-64 rounded bg-felt-deep px-2 py-1 outline-none"
-              placeholder="每行：code 或 code<TAB>卡名"
+              placeholder="每行填写一个卡号，可用制表符分隔卡号和卡名"
               value={poolCodes}
               onChange={(e) => setPoolCodes(e.target.value)}
             />
@@ -1196,7 +1206,7 @@ function AdminDashboard({ tid, adminToken, createUsername, createToken, reload, 
                 ))}
               </ul>
             )}
-            {poolReport.filtered > 0 && <p>{poolReport.filtered} 张 token 卡不允许进入卡池，已过滤。</p>}
+            {poolReport.filtered > 0 && <p>{poolReport.filtered} 张衍生物卡不允许进入卡池，已过滤。</p>}
           </div>
         )}
         <ul className="space-y-1 text-xs">
